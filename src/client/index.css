@@ -1,0 +1,696 @@
+@import 'tailwindcss';
+
+/*
+  Pitched: a practice room at night, one lamp over the keys.
+  Deep ink background, ivory and ebony keys, and warm lamp light for anything the game plays.
+  In Tuning, the day's instrument hangs on the wall under the same lamp.
+*/
+
+:root {
+  --ink: #141c33;
+  --ink-2: #1d2747;
+  --ink-3: #27335a;
+  --line: #36436e;
+  --ivory: #f4efe2;
+  --ivory-dim: #d9d2bf;
+  --ebony: #101117;
+  --mist: #a7b0cf;
+  --lamp: #ffb23f;
+  --lamp-soft: #ffd28a;
+  --press: #8fd0e8;
+  --green: #5bbe7e;
+  --yellow: #f1c94b;
+  --red: #e0605a;
+  --display: 'Young Serif', Georgia, 'Times New Roman', serif;
+  --body:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --music: 'Noto Music', serif;
+  color-scheme: dark;
+}
+
+html,
+body {
+  background: var(--ink);
+  color: var(--ivory);
+  font-family: var(--body);
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--lamp);
+  outline-offset: 2px;
+}
+
+.display {
+  font-family: var(--display);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+.muted {
+  color: var(--mist);
+}
+
+/* ---------- Buttons ---------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 2.75rem;
+  padding: 0 1.15rem;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 0.95rem;
+  border: 1px solid transparent;
+  transition:
+    background-color 120ms ease,
+    opacity 120ms ease,
+    transform 80ms ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn-primary {
+  background: var(--lamp);
+  color: #2a1800;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--lamp-soft);
+}
+
+.btn-quiet {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--ivory);
+}
+
+.btn-quiet:hover:not(:disabled) {
+  background: var(--ink-3);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 999px;
+  color: var(--mist);
+}
+
+.icon-btn:hover {
+  color: var(--ivory);
+  background: var(--ink-3);
+}
+
+/* ---------- Tabs ---------- */
+
+.tabs {
+  display: inline-flex;
+  gap: 0.15rem;
+  padding: 0.2rem;
+  border-radius: 999px;
+  background: var(--ink-2);
+}
+
+.tab {
+  padding: 0.35rem 0.8rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--mist);
+}
+
+/* Four tabs and two buttons have to fit a 320px phone. */
+@media (max-width: 400px) {
+  .tab {
+    padding: 0.35rem 0.5rem;
+    font-size: 0.8rem;
+  }
+}
+
+@media (max-width: 350px) {
+  .tab {
+    padding: 0.35rem 0.3rem;
+    font-size: 0.75rem;
+  }
+}
+
+.tab[aria-selected='true'] {
+  background: var(--ink-3);
+  color: var(--ivory);
+}
+
+/* ---------- Keyboard ---------- */
+
+.keyboard {
+  position: relative;
+  width: 100%;
+  height: clamp(140px, 30vh, 230px);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  padding-top: 6px;
+  background: linear-gradient(#0b0f1d, #0b0f1d) top / 100% 6px no-repeat;
+}
+
+.keyboard[data-disabled='true'] .key {
+  cursor: default;
+}
+
+.key {
+  position: absolute;
+  top: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 0 8px;
+  border: 0;
+  transition:
+    background-color 60ms linear,
+    box-shadow 60ms linear;
+}
+
+.key-white {
+  bottom: 0;
+  background: var(--ivory);
+  border-radius: 0 0 7px 7px;
+  box-shadow:
+    inset -1px 0 0 rgba(20, 28, 51, 0.35),
+    inset 0 -6px 0 var(--ivory-dim);
+  color: rgba(20, 28, 51, 0.55);
+  z-index: 1;
+}
+
+/* Neighbouring keys cover an outside ring, so piano keys show focus inside the key. */
+.key:focus-visible {
+  outline-offset: -4px;
+}
+
+.key-black {
+  height: 60%;
+  background: linear-gradient(#22232c, var(--ebony) 70%);
+  border-radius: 0 0 5px 5px;
+  box-shadow:
+    inset 0 -4px 0 #2b2d38,
+    0 2px 3px rgba(0, 0, 0, 0.45);
+  color: rgba(244, 239, 226, 0.6);
+  z-index: 2;
+}
+
+.key-label {
+  font-size: clamp(9px, 2.6vw, 12px);
+  line-height: 1;
+  font-weight: 600;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.key-black .key-label {
+  font-size: clamp(8px, 2.1vw, 10px);
+}
+
+.key-label sub {
+  font-size: 0.7em;
+  vertical-align: baseline;
+  position: relative;
+  top: 0.15em;
+  margin-left: 0.5px;
+  font-weight: 500;
+}
+
+/* Lamp light: the game is playing this key. */
+.key-white[data-state='lit'] {
+  background: var(--lamp);
+  box-shadow:
+    inset 0 -6px 0 #d98a1c,
+    0 0 22px rgba(255, 178, 63, 0.55);
+  color: rgba(42, 24, 0, 0.7);
+}
+
+.key-black[data-state='lit'] {
+  background: linear-gradient(#ffc767, var(--lamp));
+  box-shadow: 0 0 18px rgba(255, 178, 63, 0.6);
+  color: rgba(42, 24, 0, 0.7);
+}
+
+/* You pressed this key. */
+.key-white[data-state='pressed'] {
+  background: #e4f4fa;
+  box-shadow: inset 0 -2px 0 var(--press);
+}
+
+.key-black[data-state='pressed'] {
+  background: #2f5563;
+}
+
+/* Replaying your own attempt, coloured by how each note went. */
+.key[data-state='green'] {
+  background: var(--green);
+}
+.key[data-state='yellow'] {
+  background: var(--yellow);
+}
+.key[data-state='red'] {
+  background: var(--red);
+}
+
+/* Guide note: a lamp-coloured dot on the first key. */
+.guide-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--lamp);
+  box-shadow: 0 0 0 3px rgba(255, 178, 63, 0.25);
+  margin-bottom: 6px;
+  pointer-events: none;
+}
+
+/* ---------- Marks ---------- */
+
+.slots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+
+.slot {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1.5px solid var(--line);
+  transition: background-color 120ms ease;
+}
+
+.slot[data-filled='true'] {
+  background: var(--ivory);
+  border-color: var(--ivory);
+}
+
+.slot[data-mark='green'] {
+  background: var(--green);
+  border-color: var(--green);
+}
+.slot[data-mark='yellow'] {
+  background: var(--yellow);
+  border-color: var(--yellow);
+}
+.slot[data-mark='red'] {
+  background: var(--red);
+  border-color: var(--red);
+}
+
+.slot[data-active='true'] {
+  box-shadow:
+    0 0 0 2px var(--ink),
+    0 0 0 4px var(--lamp);
+}
+
+.slots-lg .slot {
+  width: clamp(26px, 9vw, 38px);
+  height: clamp(26px, 9vw, 38px);
+  border-radius: 7px;
+}
+
+/* Spot on (Tuning): a green mark with a bright centre. */
+.slot[data-mark='bullseye'] {
+  background: radial-gradient(
+    circle,
+    var(--ivory) 0 30%,
+    var(--green) calc(30% + 0.5px)
+  );
+  border-color: var(--green);
+}
+
+/* ---------- Tuning ---------- */
+
+.stage {
+  width: 100%;
+  border-radius: 18px;
+  overflow: hidden;
+  background: radial-gradient(
+    ellipse 80% 70% at 50% 0%,
+    #6a6480 0%,
+    #465384 48%,
+    #35416f 100%
+  );
+}
+
+.stage-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 30vh;
+  touch-action: manipulation;
+}
+
+.stage-svg[data-tall='true'] {
+  max-height: 52vh;
+}
+
+.note-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.75rem;
+  border-radius: 12px;
+  background: var(--ink-3);
+  font-weight: 700;
+}
+
+.note-btn:active:not(:disabled) {
+  background: var(--lamp);
+  color: #2a1800;
+}
+
+.note-btn:disabled {
+  opacity: 0.35;
+}
+
+.string-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.45rem 0.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.peg-hit {
+  fill: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+
+.peg-hit:active {
+  cursor: grabbing;
+}
+
+.pluck-zone {
+  fill: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.svg-focus:focus {
+  outline: none;
+}
+
+.focus-ring {
+  fill: none;
+  stroke: none;
+}
+
+.svg-focus:focus-visible .focus-ring {
+  stroke: var(--lamp);
+  stroke-width: 2;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .string-ring {
+    animation: string-ring 0.9s ease-out forwards;
+  }
+  .peg-hint {
+    animation: peg-hint 1.6s ease-in-out infinite;
+  }
+  @keyframes string-ring {
+    0% {
+      opacity: 0.75;
+      stroke-width: 7;
+    }
+    100% {
+      opacity: 0;
+      stroke-width: 1;
+    }
+  }
+  @keyframes peg-hint {
+    0%,
+    100% {
+      opacity: 0.25;
+    }
+    50% {
+      opacity: 0.95;
+    }
+  }
+}
+
+/* ---------- Note names ---------- */
+
+.chip {
+  min-width: 2.1rem;
+  padding: 0.3rem 0.45rem;
+  border-radius: 8px;
+  background: var(--ink-2);
+  color: var(--ivory);
+  font-weight: 700;
+  text-align: center;
+  transition: background-color 60ms linear;
+}
+
+.chip sub {
+  font-size: 0.65em;
+  font-weight: 500;
+  opacity: 0.75;
+}
+
+.chip[data-active='true'] {
+  background: var(--lamp);
+  color: #2a1800;
+}
+
+/* ---------- Panels ---------- */
+
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 11, 22, 0.7);
+  z-index: 40;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.sheet {
+  width: 100%;
+  max-width: 480px;
+  max-height: 92vh;
+  overflow-y: auto;
+  background: var(--ink-2);
+  border-radius: 18px 18px 0 0;
+  padding: 1.1rem 1.1rem 1.5rem;
+}
+
+@media (min-width: 600px) {
+  .sheet-backdrop {
+    align-items: center;
+  }
+  .sheet {
+    border-radius: 18px;
+  }
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--ink-3);
+  border: 1px solid var(--line);
+  transition: background-color 120ms ease;
+}
+
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--mist);
+  transition: transform 120ms ease;
+}
+
+.switch[aria-checked='true'] {
+  background: var(--lamp);
+  border-color: var(--lamp);
+}
+
+.switch[aria-checked='true']::after {
+  transform: translateX(18px);
+  background: #2a1800;
+}
+
+.switch:disabled {
+  opacity: 0.4;
+}
+
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.segmented button {
+  padding: 0.35rem 0.8rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--mist);
+}
+
+.segmented button[aria-pressed='true'] {
+  background: var(--ivory);
+  color: var(--ink);
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.stat {
+  background: var(--ink-2);
+  border-radius: 12px;
+  padding: 0.6rem 0.7rem;
+}
+
+.stat-value {
+  font-family: var(--display);
+  font-size: 1.35rem;
+  line-height: 1.1;
+}
+
+.stat-label {
+  color: var(--mist);
+  font-size: 0.75rem;
+}
+
+.board-row {
+  display: grid;
+  grid-template-columns: 2rem 1fr auto;
+  gap: 0.5rem;
+  padding: 0.5rem 0.25rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.92rem;
+}
+
+.board-row[data-me='true'] {
+  color: var(--lamp);
+}
+
+.textarea {
+  width: 100%;
+  min-height: 5rem;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--ink);
+  color: var(--ivory);
+  padding: 0.65rem 0.75rem;
+  font-size: 1rem;
+  resize: vertical;
+}
+
+.textarea::placeholder {
+  color: var(--mist);
+  opacity: 0.8;
+}
+
+.hearts {
+  letter-spacing: 0.1em;
+}
+
+.heart-lost {
+  opacity: 0.2;
+}
+
+/* ---------- Splash ---------- */
+
+.mini-keys {
+  position: relative;
+  display: flex;
+  height: 64px;
+  width: 196px;
+}
+
+.mini-white {
+  flex: 1;
+  margin: 0 1px;
+  background: var(--ivory);
+  border-radius: 0 0 4px 4px;
+}
+
+.mini-black {
+  position: absolute;
+  top: 0;
+  width: 15px;
+  height: 38px;
+  background: var(--ebony);
+  border-radius: 0 0 3px 3px;
+}
+
+.mini-white[data-lit='true'] {
+  background: var(--lamp);
+  box-shadow: 0 0 14px rgba(255, 178, 63, 0.6);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mini-white[data-lit='true'] {
+    animation: lamp 2.4s ease-in-out both;
+  }
+  @keyframes lamp {
+    0% {
+      background: var(--ivory);
+      box-shadow: none;
+    }
+    12%,
+    30% {
+      background: var(--lamp);
+      box-shadow: 0 0 14px rgba(255, 178, 63, 0.6);
+    }
+    55%,
+    100% {
+      background: var(--ivory);
+      box-shadow: none;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}

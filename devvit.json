@@ -1,0 +1,87 @@
+{
+  "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
+  "name": "pitchedgame",
+  "permissions": {
+    "redis": true,
+    "reddit": {
+      "scope": "user",
+      "asUser": ["SUBMIT_COMMENT", "SUBSCRIBE_TO_SUBREDDIT"]
+    }
+  },
+  "post": {
+    "dir": "dist/client",
+    "entrypoints": {
+      "default": {
+        "entry": "splash.html",
+        "height": "regular",
+        "styles": {
+          "backgroundColor": "#141C33FF",
+          "backgroundColorDark": "#141C33FF"
+        }
+      },
+      "game": {
+        "entry": "game.html",
+        "styles": {
+          "backgroundColor": "#141C33FF",
+          "backgroundColorDark": "#141C33FF"
+        }
+      }
+    }
+  },
+  "server": {
+    "dir": "dist/server",
+    "entry": "index.cjs"
+  },
+  "menu": {
+    "items": [
+      {
+        "label": "Post today's Pitched",
+        "description": "Posts today's puzzle now, or opens it if it's already up",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/post-daily"
+      }
+    ]
+  },
+  "settings": {
+    "global": {
+      "launchDate": {
+        "type": "string",
+        "label": "Launch date",
+        "helpText": "The day of Pitched #1 in UTC, like 2027-01-05. Until then Pitched is a preview and scores don't count. Don't change it after launch.",
+        "placeholder": "2027-01-05"
+      },
+      "puzzleSecret": {
+        "type": "string",
+        "label": "Puzzle secret",
+        "helpText": "A long random text that puzzles are made from, so every subreddit gets the same ones. Set it before launch and don't change it after.",
+        "isSecret": true
+      }
+    },
+    "subreddit": {
+      "pinDaily": {
+        "type": "boolean",
+        "label": "Pin the daily post",
+        "helpText": "Pins each new Pitched and unpins the one before it. Your other pinned posts are left alone.",
+        "defaultValue": true
+      }
+    }
+  },
+  "triggers": {
+    "onAppInstall": "/internal/triggers/on-app-install",
+    "onAppUpgrade": "/internal/triggers/on-app-upgrade",
+    "onPostDelete": "/internal/triggers/on-post-delete"
+  },
+  "scheduler": {
+    "tasks": {
+      "daily-post": {
+        "endpoint": "/internal/scheduler/daily-post",
+        "cron": "0 * * * *"
+      }
+    }
+  },
+  "scripts": {
+    "dev": "vite build --watch",
+    "build": "vite build"
+  }
+}
