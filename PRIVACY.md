@@ -8,21 +8,23 @@ Pitched is a free game that runs inside Reddit. It is made by an independent dev
 
 - We store what the game needs to keep your scores, streaks and settings, and nothing else.
 - We don't sell or share your data, show ads, track you, or use your data to train AI.
-- Opening a Pitched post doesn't store anything about you. Playing, changing your settings or using the Join button does.
+- Opening a Pitched post doesn't store anything about you. Playing (logged in or not), changing your settings, turning on reminders or using the Join button does.
 
 ## What we store
 
 Everything is linked to your Reddit user ID and kept separately for each subreddit you play in.
 
 - **Your profile in the game:** your settings, lifetime points, games played, streaks, the last puzzle you played, your best Zen run, and whether you used the Join button.
+- **Daily reminders, only if you turn them on:** the hour to send your reminder and the last day we sent one. Whether reminders are on is kept by Reddit, and you can turn them off at any time with the bell in the game.
 - **Each Memory puzzle:** the keys you pressed, your marks, points and accuracy, the settings you used, and whether you shared the result.
 - **Each Tuning puzzle:** when you started, how long you took, where you left each string, your marks and points, whether you used hard mode, and whether you shared the result.
 - **Leaderboards:** your scores.
 - **A Zen run in progress:** your score, lives and settings.
 - **Account checks:** the last time you used the game, or that we confirmed your Reddit account still exists.
 - **Your username:** looked up from Reddit to show on leaderboards.
+- **If you play without logging in:** your attempt and result for that day's puzzle, under a random ID your browser makes. Nothing else links it to you. If you then log in on the same browser, the result moves to your account and the copy under the random ID is deleted.
 
-Your browser or app also remembers that you've seen the "How to play" screen, and how far you've turned each peg while you're tuning. That stays on your device.
+Your browser or app also remembers that you've seen the "How to play" screen, how far you've turned each peg while you're tuning, and, if you play without logging in, that random ID. That stays on your device.
 
 If something goes wrong, the game logs the error so we can fix it.
 
@@ -40,6 +42,7 @@ If something goes wrong, the game logs the error so we can fix it.
 
 - Puzzle results and daily leaderboards: 30 days.
 - Unfinished puzzles: 2 days.
+- Puzzles played without logging in: 2 days, or until you log in.
 - Zen runs in progress and saved usernames: 1 day.
 - Your profile in the game, all-time and Zen leaderboard scores, and account checks: until your data is deleted.
 

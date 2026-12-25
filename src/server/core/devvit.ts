@@ -1,10 +1,17 @@
 // Wires Pitched's server logic to the real Devvit clients.
 
-import { context, reddit, redis, settings } from '@devvit/web/server';
+import {
+  context,
+  notifications,
+  reddit,
+  redis,
+  settings,
+} from '@devvit/web/server';
 import { isT1, isT2, isT3 } from '@devvit/web/shared';
 import { parseLaunchDate, type Launch } from '../../shared/daily.ts';
 import { storesFrom } from './launch.ts';
 import { ensureScoreThread, type PostDeps } from './posts.ts';
+import type { Notifier } from './reminders.ts';
 import type { AccountCheck } from './store.ts';
 
 /**
@@ -113,4 +120,46 @@ export const checkAccount = async (userId: string): Promise<AccountCheck> => {
     console.error('Account check failed', error);
     return 'unknown';
   }
+};
+
+/**
+ * Whether streak reminders are switched on (`npx devvit settings set reminders`).
+ * Leave it off until Reddit has approved Pitched for push notifications and its wording.
+ */
+export const remindersEnabled = async (): Promise<boolean> =>
+  (await settings.get<boolean>('reminders')) === true;
+
+/** Whether Reddit has this player down for push notifications. A failed check reads as no. */
+export const isOptedIn = async (userId: string): Promise<boolean> => {
+  if (!isT2(userId)) return false;
+  try {
+    return await notifications.isOptedIn(userId);
+  } catch (error) {
+    console.error('Checking reminders failed', error);
+    return false;
+  }
+};
+
+/** Turns push notifications on or off for the player making this request. */
+export const setOptedIn = async (on: boolean): Promise<boolean> => {
+  const res = on
+    ? await notifications.optInCurrentUser()
+    : await notifications.optOutCurrentUser();
+  return res.success;
+};
+
+export const notifier: Notifier = {
+  listOptedIn: (after, limit) =>
+    notifications.listOptedInUsers({ after, limit }),
+  send: async ({ title, body, recipients }) => {
+    const valid = recipients.flatMap((r) =>
+      isT2(r.userId) && isT3(r.link)
+        ? [{ userId: r.userId, link: r.link, data: r.data }]
+        : []
+    );
+    if (valid.length === 0) return;
+    const res = await notifications.enqueue({ title, body, recipients: valid });
+    if (res.failureCount > 0)
+      console.error(`${res.failureCount} reminder(s) failed`, res.errors);
+  },
 };

@@ -3,6 +3,7 @@ import { Hono, type Context } from 'hono';
 import { context, reddit, redis } from '@devvit/web/server';
 import { isT2 } from '@devvit/web/shared';
 import type {
+  ClaimResponse,
   CommentResponse,
   MemoryStateResponse,
   ErrorResponse,
@@ -12,6 +13,7 @@ import type {
   LeaderboardResponse,
   ListenResponse,
   PressResponse,
+  RemindersResponse,
   SettingsResponse,
   SubmitResponse,
   TuningResponse,
@@ -26,15 +28,20 @@ import {
   DEFAULT_TUNING_SETTINGS,
 } from '../../shared/tuning.ts';
 import { displayNumber, puzzleNumber } from '../../shared/daily.ts';
+import { GUEST_HEADER, guestUserId } from '../../shared/guest.ts';
 import {
   commentAsPlayer,
   getLaunch,
   getPuzzleSecret,
+  isOptedIn,
+  remindersEnabled,
+  setOptedIn,
   stores,
 } from '../core/devvit.ts';
 import type { Kv } from '../core/kv.ts';
 import { storeFor } from '../core/launch.ts';
 import {
+  claimGuestGames,
   commentOnResult,
   memoryState,
   listenMemory,
@@ -64,6 +71,7 @@ import {
   saveTuningSettings,
   adoptPuzzleSecret,
 } from '../core/store.ts';
+import { readReminderHour, saveReminderHour } from '../core/reminders.ts';
 
 export const api = new Hono();
 
@@ -132,41 +140,73 @@ const getNow = async (): Promise<Now> => {
   };
 };
 
-/** The logged-in player, the puzzle this post belongs to, and where its data is. */
-const dailyCtx = async (): Promise<{ kv: Kv; ctx: DailyCtx } | undefined> => {
-  const userId = context.userId;
+/** A logged-out player's ID from their browser (see shared/guest.ts), when not logged in. */
+const guestOf = (c: Context): string | undefined =>
+  context.userId ? undefined : guestUserId(c.req.header(GUEST_HEADER));
+
+/**
+ * Who is playing (logged in, or a guest), the puzzle this post belongs to, and where its data is.
+ * Undefined if logged out and the browser sent no guest ID.
+ */
+const dailyCtx = async (
+  c: Context
+): Promise<{ kv: Kv; ctx: DailyCtx } | undefined> => {
+  const guest = guestOf(c);
+  const userId = context.userId ?? guest;
   if (!userId) return undefined;
   const { puzzle, puzzleKv, today } = await getNow();
-  return { kv: puzzleKv, ctx: { userId, puzzle, today } };
+  return {
+    kv: puzzleKv,
+    ctx: { userId, puzzle, today, guest: guest !== undefined },
+  };
+};
+
+/** Whether reminders can be offered to this player, and whether they're on. */
+const reminderState = async (
+  userId: string | undefined
+): Promise<{ available: boolean; on: boolean }> => {
+  if (!userId || !(await remindersEnabled()))
+    return { available: false, on: false };
+  return { available: true, on: await isOptedIn(userId) };
 };
 
 // ---------- Init ----------
 
 api.get('/init', async (c) => {
   const userId = context.userId;
+  const player = userId ?? guestOf(c);
   const { puzzle, number, puzzleKv, today, kv } = await getNow();
-  const [settings, tuningSettings, stats, memory, tuning, link, joined] =
-    await Promise.all([
-      userId ? getSettings(kv, userId) : Promise.resolve(DEFAULT_SETTINGS),
-      userId
-        ? getTuningSettings(kv, userId)
-        : Promise.resolve(DEFAULT_TUNING_SETTINGS),
-      userId
-        ? getStats(kv, userId, today)
-        : Promise.resolve({
-            points: 0,
-            played: 0,
-            streak: 0,
-            bestStreak: 0,
-            zenBest: 0,
-          }),
-      memoryState(puzzleKv, puzzle, today, userId),
-      tuningState(puzzleKv, puzzle, today, userId),
-      puzzle === today
-        ? Promise.resolve(null)
-        : todayUrl(redis, context.subredditName, today),
-      userId ? hasJoined(kv, userId, context.subredditId) : false,
-    ]);
+  const [
+    settings,
+    tuningSettings,
+    stats,
+    memory,
+    tuning,
+    link,
+    joined,
+    reminders,
+  ] = await Promise.all([
+    userId ? getSettings(kv, userId) : Promise.resolve(DEFAULT_SETTINGS),
+    userId
+      ? getTuningSettings(kv, userId)
+      : Promise.resolve(DEFAULT_TUNING_SETTINGS),
+    userId
+      ? getStats(kv, userId, today)
+      : Promise.resolve({
+          points: 0,
+          played: 0,
+          streak: 0,
+          bestStreak: 0,
+          zenBest: 0,
+        }),
+    memoryState(puzzleKv, puzzle, today, player),
+    tuningState(puzzleKv, puzzle, today, player),
+    puzzle === today
+      ? Promise.resolve(null)
+      : todayUrl(redis, context.subredditName, today),
+    userId ? hasJoined(kv, userId, context.subredditId) : false,
+    reminderState(userId),
+  ]);
   return c.json<InitResponse>({
     type: 'init',
     puzzle,
@@ -176,6 +216,7 @@ api.get('/init', async (c) => {
     loggedIn: Boolean(userId),
     subreddit: context.subredditName,
     joined,
+    reminders,
     settings,
     tuningSettings,
     stats,
@@ -201,7 +242,7 @@ api.post('/settings', async (c) => {
 
 /** Locks the player's settings for today and hands over the melody. */
 api.post('/memory/start', async (c) => {
-  const daily = await dailyCtx();
+  const daily = await dailyCtx(c);
   if (!daily) return needLogin(c);
   const body = await readBody(c);
   return reply(
@@ -213,7 +254,7 @@ api.post('/memory/start', async (c) => {
 
 /** Uses up one of the three listens. */
 api.post('/memory/listen', async (c) => {
-  const daily = await dailyCtx();
+  const daily = await dailyCtx(c);
   if (!daily) return needLogin(c);
   return reply<{ listens: number }, ListenResponse>(
     c,
@@ -224,7 +265,7 @@ api.post('/memory/listen', async (c) => {
 
 /** Ends listening. From now on, every key press counts. */
 api.post('/memory/ready', async (c) => {
-  const daily = await dailyCtx();
+  const daily = await dailyCtx(c);
   if (!daily) return needLogin(c);
   return reply(
     c,
@@ -235,7 +276,7 @@ api.post('/memory/ready', async (c) => {
 
 /** Saves one key press as it happens, so a wrong key can't be undone by reopening the post. */
 api.post('/memory/press', async (c) => {
-  const daily = await dailyCtx();
+  const daily = await dailyCtx(c);
   if (!daily) return needLogin(c);
   const body = await readBody(c);
   return reply<{ saved: number }, PressResponse>(
@@ -246,7 +287,7 @@ api.post('/memory/press', async (c) => {
 });
 
 api.post('/memory/submit', async (c) => {
-  const daily = await dailyCtx();
+  const daily = await dailyCtx(c);
   if (!daily) return needLogin(c);
   const body = await readBody(c);
   return reply(
@@ -270,7 +311,7 @@ api.post('/tuning/settings', async (c) => {
 
 /** Opens the case: locks hard mode, reveals the instrument and starts the clock. */
 api.post('/tuning/start', async (c) => {
-  const daily = await dailyCtx();
+  const daily = await dailyCtx(c);
   if (!daily) return needLogin(c);
   const body = await readBody(c);
   return reply(
@@ -282,7 +323,7 @@ api.post('/tuning/start', async (c) => {
 
 /** Stops the clock and marks each string. */
 api.post('/tuning/submit', async (c) => {
-  const daily = await dailyCtx();
+  const daily = await dailyCtx(c);
   if (!daily) return needLogin(c);
   const body = await readBody(c);
   return reply(
@@ -290,6 +331,60 @@ api.post('/tuning/submit', async (c) => {
     await submitTuning(daily.kv, daily.ctx, body.cents),
     (v): TuningSubmitResponse => v
   );
+});
+
+// ---------- After logging in ----------
+
+/**
+ * Moves the games this browser played logged out (on this post's puzzle) to the account
+ * that's now logged in. The browser sends its guest ID once, right after logging in.
+ */
+api.post('/guest/claim', async (c) => {
+  const userId = context.userId;
+  if (!userId) return needLogin(c);
+  const guest = guestUserId((await readBody(c)).guest);
+  if (!guest) return badRequest(c, 'No guest games to keep.');
+  const { puzzle, puzzleKv, today } = await getNow();
+  const moved = await claimGuestGames(
+    puzzleKv,
+    { userId, puzzle, today },
+    guest
+  );
+  return c.json<ClaimResponse>({ moved });
+});
+
+// ---------- Streak reminders ----------
+
+/**
+ * Turns the daily streak reminder on or off. `hour` is when to send it, in UTC: the browser
+ * works out 6 pm where the player is. Only while the `reminders` app setting is on.
+ */
+api.post('/reminders', async (c) => {
+  const userId = context.userId;
+  if (!userId) return needLogin(c);
+  if (!(await remindersEnabled()))
+    return badRequest(c, 'Reminders aren’t available yet.');
+  const body = await readBody(c);
+  if (typeof body.on !== 'boolean') return badRequest(c, 'Say on or off.');
+  try {
+    if (!(await setOptedIn(body.on)))
+      throw new Error('Reddit refused the change');
+  } catch (error) {
+    console.error('Changing reminders failed', error);
+    return c.json<ErrorResponse>(
+      {
+        status: 'error',
+        message: 'Reddit didn’t accept that. Try again in a moment.',
+      },
+      502
+    );
+  }
+  const hour = readReminderHour(body.hour);
+  if (body.on && hour !== undefined) {
+    const { kv } = await getNow();
+    await saveReminderHour(kv, userId, hour);
+  }
+  return c.json<RemindersResponse>({ on: body.on });
 });
 
 // ---------- Comment ----------

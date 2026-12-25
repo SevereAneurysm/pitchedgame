@@ -51,6 +51,14 @@ With your own words, it's a comment on the post. Without any, it's a reply to th
 
 Finishing either game keeps your daily streak, and both add to your lifetime points. The **Stats** tab has leaderboards for today's Memory and Tuning, all-time points and Zen. Each subreddit keeps its own.
 
+## Playing without logging in
+
+Anyone can play both daily games without a Reddit account. Nothing counts until you log in: no streak, points or leaderboard place. If you log in on the same browser afterwards, that day's games move to your account and keep your streak going, but they add no points or leaderboard place, since a logged-out player can try a puzzle more than once. Zen, sharing and Join need an account.
+
+## Daily reminders
+
+Once Reddit has approved Pitched for push notifications, the bell at the top turns on a daily reminder. If you haven't played by 6 pm where you are, Pitched sends one notification: "Play now to keep your 5-day streak going." At most one a day, and the bell turns it off again.
+
 ## Playing on a computer
 
 In Memory, `A S D F G H J K L ;` are the white keys and `W E T Y U O P` the black keys. In Tuning, press Tab to reach a peg, then turn it with the arrow keys (hold Shift for bigger steps).
@@ -60,10 +68,11 @@ In Memory, `A S D F G H J K L ;` are the white keys and `W E T Y U O P` the blac
 - Installing Pitched posts today's puzzle straight away, then a new one every day.
 - Each new puzzle is pinned in place of the last one. To stop this, turn off **Pin the daily post** in the app's settings. Your other pinned posts are left alone.
 - If you delete a daily post, Pitched won't repost it. To bring it back, use **Post today's Pitched** in the subreddit menu.
+- Reminders are only sent to players who have played in your subreddit, and link to your subreddit's daily post.
 
 ## What Pitched stores
 
-Only what the game needs, linked to your Reddit user ID and kept separately per subreddit: your settings, points, streaks and best Zen run, whether you used the Join button, and your attempts and results (deleted after 30 days). When Reddit no longer knows an account, all of its data is deleted.
+Only what the game needs, linked to your Reddit user ID and kept separately per subreddit: your settings, points, streaks and best Zen run, whether you used the Join button, the hour for your reminder if you turned it on, and your attempts and results (deleted after 30 days). Games played without logging in are kept under a random ID for 2 days, or until you log in. When Reddit no longer knows an account, all of its data is deleted.
 
 ## Help and policies
 
@@ -85,5 +94,7 @@ Built with Devvit Web (React, Tailwind, Hono, Redis) and Tone.js.
 - `npx devvit settings set puzzleSecret`: set a long random text, so every subreddit gets the same puzzles.
 
 Set both before launch, then leave them alone.
+
+- `npx devvit settings set reminders`: turns on streak reminders (the bell, and the hourly job that sends them). Push notifications are a gated Reddit beta: leave this off until Reddit has accepted Pitched and approved the wording in `src/server/core/reminders.ts`.
 
 Fonts: Young Serif and Noto Music, both under the SIL Open Font License.

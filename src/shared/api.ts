@@ -91,6 +91,11 @@ export type InitResponse = {
   subreddit: string;
   /** Whether the player has already joined it with Pitched's Join button. */
   joined: boolean;
+  /**
+   * Streak reminders. `available` is false until Reddit approves Pitched for push notifications
+   * (the `reminders` app setting) and for logged-out players. `on` is Reddit's own record.
+   */
+  reminders: { available: boolean; on: boolean };
   /** For Memory and Zen. */
   settings: Settings;
   tuningSettings: TuningSettings;
@@ -162,3 +167,9 @@ export type ZenPhraseResponse = {
 };
 
 export type ErrorResponse = { status: 'error'; message: string };
+
+/** After turning streak reminders on or off. */
+export type RemindersResponse = { on: boolean };
+
+/** After logging in: how many games played logged out were moved to the account. */
+export type ClaimResponse = { moved: number };

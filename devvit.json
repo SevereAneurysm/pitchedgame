@@ -56,6 +56,12 @@
         "label": "Puzzle secret",
         "helpText": "A long random text that puzzles are made from, so every subreddit gets the same ones. Set it before launch and don't change it after.",
         "isSecret": true
+      },
+      "reminders": {
+        "type": "boolean",
+        "label": "Streak reminders",
+        "helpText": "Offers players a daily reminder to keep their streak. Turn on only after Reddit has approved Pitched for push notifications and its wording.",
+        "defaultValue": false
       }
     },
     "subreddit": {
@@ -77,6 +83,10 @@
       "daily-post": {
         "endpoint": "/internal/scheduler/daily-post",
         "cron": "0 * * * *"
+      },
+      "streak-reminders": {
+        "endpoint": "/internal/scheduler/streak-reminders",
+        "cron": "15 * * * *"
       }
     }
   },

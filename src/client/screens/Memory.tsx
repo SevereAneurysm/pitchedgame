@@ -23,7 +23,7 @@ import { syncPresses, type PendingPress } from '../../shared/press';
 import { Keyboard } from '../components/Keyboard';
 import { Staff } from '../components/Staff';
 import {
-  LogInToPlay,
+  KeepGuestGame,
   NoteNames,
   PuzzleHeader,
   SettingsLine,
@@ -47,6 +47,8 @@ type MemoryProps = {
   today: number;
   todayUrl: string | null;
   loggedIn: boolean;
+  /** The offer to turn on streak reminders, shown under a finished game. */
+  reminderOffer: ReactNode;
   subreddit: string;
   joined: boolean;
   onJoined: () => void;
@@ -232,9 +234,7 @@ export const Memory = (props: MemoryProps) => {
 
   let body: ReactNode;
 
-  if (!loggedIn) {
-    body = <LogInToPlay />;
-  } else if (memory.status === 'new') {
+  if (memory.status === 'new') {
     body = (
       <Centered>
         <p className="text-lg mb-1">
@@ -374,7 +374,8 @@ export const Memory = (props: MemoryProps) => {
             The melody was in {keyName(memory.melody)}.
           </p>
         )}
-        {puzzle === props.today && (
+        {!loggedIn && <KeepGuestGame />}
+        {loggedIn && puzzle === props.today && (
           <div className="w-full">
             <CommentComposer
               mode="memory"
@@ -387,9 +388,10 @@ export const Memory = (props: MemoryProps) => {
             />
           </div>
         )}
-        {!props.joined && (
+        {loggedIn && !props.joined && (
           <JoinButton subreddit={props.subreddit} onJoined={props.onJoined} />
         )}
+        {props.reminderOffer}
         <NextUp {...props} />
       </div>
     );

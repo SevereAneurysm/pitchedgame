@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type {
+  ClaimResponse,
   InitResponse,
   MemoryState,
   TuningState,
@@ -10,7 +11,9 @@ import { DEFAULT_TUNING_SETTINGS, type TuningSettings } from '../shared/tuning';
 import { AboutSheet, ReportButton, type AboutPage } from './components/About';
 import { HowToPlay } from './components/HowToPlay';
 import { SettingsPanel } from './components/SettingsPanel';
-import { errorText, request } from './lib/api';
+import { ReminderButton, ReminderOffer } from './components/ReminderButton';
+import { errorText, request, toast } from './lib/api';
+import { forgetGuestId, guestId, savedGuestId } from './lib/guest';
 import { unlockAudio } from './lib/audio';
 import { unlockStrings } from './lib/strings';
 import { Memory } from './screens/Memory';
@@ -43,6 +46,30 @@ const markHelpSeen = () => {
   } catch {
     // Storage can be unavailable; the help just shows again next time.
   }
+};
+
+/**
+ * Right after logging in: keeps the games this browser played logged out on this puzzle.
+ * Resolves true if any were kept, so the game can load again with them.
+ */
+const keepGuestGames = async (): Promise<boolean> => {
+  const guest = savedGuestId();
+  if (!guest) return false;
+  try {
+    const res = await request<ClaimResponse>('/api/guest/claim', { guest });
+    forgetGuestId();
+    if (res.moved > 0) {
+      toast(
+        res.moved === 1
+          ? 'Your game is saved to your account.'
+          : 'Your games are saved to your account.'
+      );
+      return true;
+    }
+  } catch {
+    // Try again next time the game opens.
+  }
+  return false;
 };
 
 /** Open on whichever daily game is still to play. */
@@ -79,10 +106,17 @@ export const App = () => {
   );
   const [zenActive, setZenActive] = useState(false);
   const [joined, setJoined] = useState(false);
+  const [reminderOn, setReminderOn] = useState(false);
 
   useEffect(() => {
-    request<InitResponse>('/api/init')
-      .then((data) => {
+    const load = () => request<InitResponse>('/api/init');
+    load()
+      .then(async (first) => {
+        // Logged in after playing logged out: keep those games, then load with them.
+        const data =
+          first.loggedIn && (await keepGuestGames()) ? await load() : first;
+        // Logged out: make this browser's guest ID, so a game can be resumed and kept later.
+        if (!data.loggedIn) guestId();
         setInit(data);
         setMemory(data.memory);
         setTuning(data.tuning);
@@ -91,6 +125,7 @@ export const App = () => {
         setSettings(data.settings);
         setStats(data.stats);
         setJoined(data.joined);
+        setReminderOn(data.reminders.on);
         if (data.stats.played === 0 && !seenHelp()) setPanel('help');
       })
       .catch((e: unknown) => setLoadError(errorText(e)));
@@ -163,6 +198,11 @@ export const App = () => {
     }
   };
 
+  const reminderOffer =
+    init.reminders.available && !reminderOn ? (
+      <ReminderOffer streak={stats.streak} onChange={setReminderOn} />
+    ) : null;
+
   const openOther = (label: string | null, to: Tab) =>
     label === null ? null : { label, onOpen: () => setTab(to) };
 
@@ -184,6 +224,9 @@ export const App = () => {
           ))}
         </div>
         <div className="flex">
+          {init.reminders.available && (
+            <ReminderButton on={reminderOn} onChange={setReminderOn} />
+          )}
           <button
             type="button"
             className="icon-btn"
@@ -268,6 +311,7 @@ export const App = () => {
           setStats={setStats}
           openSettings={() => setPanel('settings')}
           other={openOther(otherLabel(tuning.status, 'Tuning'), 'tuning')}
+          reminderOffer={reminderOffer}
           goZen={() => setTab('zen')}
           visible={tab === 'memory'}
         />
@@ -288,6 +332,7 @@ export const App = () => {
           setSettings={setTuningSettings}
           setStats={setStats}
           other={openOther(otherLabel(memory.status, 'Memory'), 'memory')}
+          reminderOffer={reminderOffer}
           goZen={() => setTab('zen')}
         />
       </main>

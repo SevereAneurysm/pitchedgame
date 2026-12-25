@@ -6,11 +6,14 @@
 //
 // What is stored:
 // - per user (by Reddit user ID): lifetime points, games played, streaks, best Zen score, settings for
-//   each game, and whether they joined the subreddit with Pitched's Join button
+//   each game, whether they joined the subreddit with Pitched's Join button, and the hour and last
+//   day of their streak reminder (see reminders.ts)
 // - per puzzle and game: each player's attempt and result, and that day's leaderboard (deleted after
 //   30 days)
 // - leaderboards of user IDs (usernames are looked up live from Reddit and cached for a day)
 // - a Zen run in progress (deleted after a day)
+// - logged-out players' attempts and results, under a random ID from their browser (2 days; see
+//   shared/guest.ts and claimGuestGames)
 // When Reddit says a user no longer exists, all of their data is removed (see forgetUser).
 
 import { randomUUID } from 'node:crypto';
@@ -207,6 +210,35 @@ export const recordGame = async (
   const dayKey = keys.dayScores(puzzle, mode);
   await kv.zAdd(dayKey, { member: userId, score: points });
   await kv.expire(dayKey, PUZZLE_DATA_TTL);
+};
+
+/**
+ * A game the player finished logged out, then logged in to keep (see claimGuestGames).
+ * It keeps their streak going and counts as played, but adds no points and no leaderboard
+ * place: a logged-out player can try a puzzle again and again, and only keep their best.
+ */
+export const recordClaimedGame = async (
+  kv: Kv,
+  userId: string,
+  puzzle: number
+): Promise<void> => {
+  const userKey = keys.user(userId);
+  await noteUser(kv, userId);
+  const data = await kv.hGetAll(userKey);
+  const next = nextStreak(
+    {
+      lastDay: toInt(data.lastDay),
+      streak: toInt(data.streak),
+      bestStreak: toInt(data.bestStreak),
+    },
+    puzzle
+  );
+  await kv.hSet(userKey, {
+    lastDay: String(next.lastDay),
+    streak: String(next.streak),
+    bestStreak: String(next.bestStreak),
+  });
+  await kv.hIncrBy(userKey, 'played', 1);
 };
 
 /**

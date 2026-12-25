@@ -10,7 +10,13 @@ import {
 } from '../../shared/game';
 import { zenMelody, type Melody } from '../../shared/melody';
 import { Keyboard } from '../components/Keyboard';
-import { Lives, SettingsLine, Slots, SoundReminder } from '../components/bits';
+import {
+  Lives,
+  LogInToPlay,
+  SettingsLine,
+  Slots,
+  SoundReminder,
+} from '../components/bits';
 import { usePlayback } from '../hooks/usePlayback';
 import { errorText, isRetryable, request } from '../lib/api';
 import { withRetry } from '../../shared/retry';
@@ -181,10 +187,7 @@ export const Zen = ({
   let body;
   if (!loggedIn) {
     body = (
-      <div className="text-center">
-        <p className="display text-2xl mb-2">Log in to play</p>
-        <p className="muted">Zen keeps your best run on your Reddit account.</p>
-      </div>
+      <LogInToPlay why="Zen keeps your best run on your Reddit account." />
     );
   } else if (phase === 'intro') {
     body = (

@@ -38,7 +38,7 @@ import {
   type TuningString,
 } from '../../shared/tuning';
 import {
-  LogInToPlay,
+  KeepGuestGame,
   PuzzleHeader,
   Slots,
   SoundReminder,
@@ -64,6 +64,8 @@ type TuningProps = {
   today: number;
   todayUrl: string | null;
   loggedIn: boolean;
+  /** The offer to turn on streak reminders, shown under a finished game. */
+  reminderOffer: ReactNode;
   subreddit: string;
   joined: boolean;
   onJoined: () => void;
@@ -112,6 +114,7 @@ export const Tuning = (props: TuningProps) => {
   const toggleHard = () => {
     const next = { hard: !settings.hard };
     setSettings(next);
+    if (!props.loggedIn) return;
     request<TuningSettingsResponse>('/api/tuning/settings', {
       settings: next,
     }).catch(() => undefined);
@@ -137,9 +140,7 @@ export const Tuning = (props: TuningProps) => {
 
   let body: ReactNode;
 
-  if (!props.loggedIn) {
-    body = <LogInToPlay />;
-  } else if (tuning.status === 'new') {
+  if (tuning.status === 'new') {
     body = (
       <>
         <Stage>
@@ -254,7 +255,8 @@ export const Tuning = (props: TuningProps) => {
               </li>
             ))}
         </ul>
-        {puzzle === props.today && (
+        {!props.loggedIn && <KeepGuestGame />}
+        {props.loggedIn && puzzle === props.today && (
           <div className="w-full">
             <CommentComposer
               mode="tuning"
@@ -266,9 +268,10 @@ export const Tuning = (props: TuningProps) => {
             />
           </div>
         )}
-        {!props.joined && (
+        {props.loggedIn && !props.joined && (
           <JoinButton subreddit={props.subreddit} onJoined={props.onJoined} />
         )}
+        {props.reminderOffer}
         <NextUp {...props} />
       </>
     );
