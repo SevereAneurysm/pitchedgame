@@ -40,6 +40,7 @@ import {
   tuningTitle,
   type TuningSettings,
 } from '../../shared/tuning.ts';
+import { isGuestId } from '../../shared/guest.ts';
 import type { Kv } from './kv.ts';
 import {
   getSalt,
@@ -48,6 +49,7 @@ import {
   percentileFor,
   PUZZLE_DATA_TTL,
   readJson,
+  recordClaimedGame,
   recordGame,
   recordZen,
   rewriteJson,
@@ -149,8 +151,21 @@ const claim = async (kv: Kv, key: string): Promise<boolean> => {
 
 // ---------- Both daily games ----------
 
-/** Who is playing which puzzle, and what day it is now. */
-export type DailyCtx = { userId: string; puzzle: number; today: number };
+/**
+ * Who is playing which puzzle, and what day it is now.
+ * A guest is a logged-out player (see shared/guest.ts): they can play, but their game isn't
+ * added to any streak, points or leaderboard, and their settings aren't saved.
+ */
+export type DailyCtx = {
+  userId: string;
+  puzzle: number;
+  today: number;
+  guest?: boolean;
+};
+
+/** A guest's result only needs to last until they log in (see claimGuestGames). */
+const resultTtl = (ctx: DailyCtx): number =>
+  ctx.guest ? ATTEMPT_TTL : PUZZLE_DATA_TTL;
 
 /** Today's puzzle is open; yesterday's only for finishing an attempt started before midnight. */
 export const puzzleIsOpen = (
@@ -235,7 +250,7 @@ export const startMemory = async (
     { settings, listens: 0, playing: false },
     ATTEMPT_TTL
   );
-  await saveSettings(kv, userId, settings);
+  if (!ctx.guest) await saveSettings(kv, userId, settings);
   return ok(await memoryState(kv, puzzle, today, userId));
 };
 
@@ -365,10 +380,10 @@ export const submitMemory = async (
     kv,
     keys.result(puzzle, 'memory', userId),
     result,
-    PUZZLE_DATA_TTL
+    resultTtl(ctx)
   );
   await kv.del(keys.attempt(puzzle, 'memory', userId));
-  await recordGame(kv, userId, 'memory', puzzle, result.points);
+  if (!ctx.guest) await recordGame(kv, userId, 'memory', puzzle, result.points);
 
   return ok({
     memory: { status: 'done', result, melody },
@@ -455,7 +470,7 @@ export const startTuning = async (
   }
   const settings = cleanTuningSettings(settingsInput);
   await writeJson(kv, key, { settings, startedAt: now }, ATTEMPT_TTL);
-  await saveTuningSettings(kv, userId, settings);
+  if (!ctx.guest) await saveTuningSettings(kv, userId, settings);
   return ok(await tuningState(kv, puzzle, today, userId, now));
 };
 
@@ -494,14 +509,67 @@ export const submitTuning = async (
     grade: gradeTuning(cents, current.elapsedMs / 1000, current.settings),
     commented: false,
   };
-  await writeJson(kv, resultKey, result, PUZZLE_DATA_TTL);
+  await writeJson(kv, resultKey, result, resultTtl(ctx));
   await kv.del(keys.attempt(puzzle, 'tuning', userId));
-  await recordGame(kv, userId, 'tuning', puzzle, result.grade.points);
+  if (!ctx.guest)
+    await recordGame(kv, userId, 'tuning', puzzle, result.grade.points);
   return ok({
     tuning: await tuningState(kv, puzzle, today, userId, now),
     stats: await getStats(kv, userId, today),
   });
 };
+
+// ---------- Logging in after playing logged out ----------
+
+/**
+ * Moves the games a guest finished on this puzzle to the account they just logged in with.
+ * A game only moves if the account hasn't started that game itself; either way the guest's copy
+ * is deleted. Moved games keep the streak going (see recordClaimedGame). Returns how many moved.
+ */
+export const claimGuestGames = async (
+  kv: Kv,
+  ctx: DailyCtx,
+  guestId: string
+): Promise<number> => {
+  const { userId, puzzle, today } = ctx;
+  if (ctx.guest || !isGuestId(guestId) || isGuestId(userId)) return 0;
+  if (!puzzleIsOpen(puzzle, today, true)) return 0;
+  let moved = 0;
+  for (const mode of ['memory', 'tuning'] as const) {
+    const guestKey = keys.result(puzzle, mode, guestId);
+    const raw = await kv.get(guestKey);
+    if (!raw) continue;
+    // Only one request may move this game.
+    if (!(await claim(kv, `${guestKey}:claim`))) continue;
+    const userKey = keys.result(puzzle, mode, userId);
+    const [own, started] = await Promise.all([
+      kv.get(userKey),
+      kv.get(keys.attempt(puzzle, mode, userId)),
+    ]);
+    const valid =
+      mode === 'memory'
+        ? isMemoryResult(safeParse(raw))
+        : isTuningResult(safeParse(raw));
+    if (!own && !started && valid) {
+      await kv.set(userKey, raw, { expiration: expiresIn(PUZZLE_DATA_TTL) });
+      await recordClaimedGame(kv, userId, puzzle);
+      moved++;
+    }
+    await kv.del(guestKey);
+  }
+  return moved;
+};
+
+const safeParse = (raw: string): unknown => {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+};
+
+const expiresIn = (seconds: number): Date =>
+  new Date(Date.now() + seconds * 1000);
 
 // ---------- Comment ----------
 

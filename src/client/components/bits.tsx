@@ -5,6 +5,7 @@ import { puzzleDateLabel, puzzleName } from '../../shared/daily';
 import { isEarOnly, multiplier, type Settings } from '../../shared/game';
 import type { Melody } from '../../shared/melody';
 import type { TuningMark } from '../../shared/pitch';
+import { logIn } from '../lib/login';
 import type { Speller } from '../lib/spelling';
 
 export const PuzzleHeader = ({
@@ -20,12 +21,31 @@ export const PuzzleHeader = ({
   </header>
 );
 
-export const LogInToPlay = () => (
-  <div className="flex-1 flex flex-col items-center justify-center text-center">
-    <p className="display text-2xl mb-2">Log in to play</p>
-    <p className="muted">
-      Pitched keeps your scores, streak and settings on your Reddit account.
+/** For what needs an account (Zen): why, and a button that opens Reddit's log-in. */
+export const LogInToPlay = ({ why }: { why: string }) => (
+  <div className="flex-1 flex flex-col items-center justify-center text-center gap-3">
+    <p className="display text-2xl">Log in to play</p>
+    <p className="muted">{why}</p>
+    <button type="button" className="btn btn-primary" onClick={logIn}>
+      Log in
+    </button>
+  </div>
+);
+
+/**
+ * Under a game played logged out: it isn't saved yet. Logging in keeps it (see App's claim),
+ * and opens the streak, sharing and leaderboards.
+ */
+export const KeepGuestGame = () => (
+  <div className="stat w-full text-center flex flex-col items-center gap-2">
+    <p className="font-semibold">This game isn’t saved yet</p>
+    <p className="muted text-sm">
+      Log in to Reddit to keep it, start a daily streak, share your result and
+      join the leaderboard.
     </p>
+    <button type="button" className="btn btn-primary w-full" onClick={logIn}>
+      Log in to keep it
+    </button>
   </div>
 );
 

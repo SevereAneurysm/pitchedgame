@@ -1,5 +1,7 @@
 import { showToast } from '@devvit/web/client';
+import { GUEST_HEADER } from '../../shared/guest';
 import { isRetryableStatus } from '../../shared/retry';
+import { savedGuestId } from './guest';
 
 /** A request the server answered with an error status. */
 export class ApiError extends Error {
@@ -13,9 +15,15 @@ export class ApiError extends Error {
 
 /** Calls the Pitched server. Throws an Error with a readable message on failure. */
 export const request = async <T>(path: string, body?: unknown): Promise<T> => {
+  // A logged-out player's ID (see lib/guest.ts). The server ignores it when logged in.
+  const guest = savedGuestId();
+  const headers: Record<string, string> = guest
+    ? { [GUEST_HEADER]: guest }
+    : {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
   const response = await fetch(path, {
     method: body === undefined ? 'GET' : 'POST',
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    headers,
     body: body === undefined ? null : JSON.stringify(body),
   });
   const data = await response.json().catch(() => null);
