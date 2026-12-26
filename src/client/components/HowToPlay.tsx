@@ -10,8 +10,7 @@ export const HowToPlay = ({ onClose, onOpenAbout }: HowToPlayProps) => (
   <Sheet title="How to play" onClose={onClose}>
     <div className="flex flex-col gap-3 text-[0.95rem] leading-relaxed">
       <p>
-        There are two short games each day, worth up to 2,000 points each.
-        Finish either one to keep your streak.
+        Finish either one of two games to keep your streak.
       </p>
 
       <h3 className="display text-xl mt-1">Memory</h3>
@@ -48,7 +47,7 @@ export const HowToPlay = ({ onClose, onOpenAbout }: HowToPlayProps) => (
 
       <h3 className="display text-xl mt-1">Tuning</h3>
       <p>
-        Open the case to find the day’s instrument, then tune it by ear. Drag a
+        Tune a random instrument by ear. Drag a
         peg up or down to turn it, tap a string to pluck it, and tap a note
         below to hear what it should be.
       </p>
@@ -70,15 +69,15 @@ export const HowToPlay = ({ onClose, onOpenAbout }: HowToPlayProps) => (
         A cent is a hundredth of the step between two neighbouring piano keys.
       </p>
       <p>
-        Your score is accuracy times speed, but accuracy counts most. Hard mode
+        Your score is based on both accuracy and speed. Hard mode
         only gives you a note to match for the lowest string, and doubles your
         points.
       </p>
 
       <p className="muted text-sm">
-        On a computer you can also use your keyboard. In Memory, A S D F G H J K
-        L ; are the white keys and W E T Y U O P are the black keys. In Tuning,
-        press Tab to reach a peg, then the arrow keys to turn it.
+        On a computer you can also use your keyboard. In Memory, use A S D F G H J K
+        L and W E T Y U O P for the white and black keys respectively. In Tuning,
+        press Tab to select a peg and the arrow keys to turn it.
       </p>
       <AboutLinks onOpen={onOpenAbout} />
     </div>
