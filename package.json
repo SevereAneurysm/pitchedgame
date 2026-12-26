@@ -28,7 +28,7 @@
     "hono": "5.0.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "tonal": "^6.19.1",
+    "tonal": "^6.20.1",
     "tone": "^15.1.22"
   },
   "devDependencies": {
