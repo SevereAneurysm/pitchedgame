@@ -3,9 +3,10 @@ import { Hono, type Context } from 'hono';
 import { context, reddit, redis } from '@devvit/web/server';
 import { isT2 } from '@devvit/web/shared';
 import type {
-  ClaimResponse,
+  Board,
   CommentResponse,
   MemoryStateResponse,
+  Mode,
   ErrorResponse,
   InitResponse,
   JoinResponse,
@@ -27,8 +28,13 @@ import {
   cleanTuningSettings,
   DEFAULT_TUNING_SETTINGS,
 } from '../../shared/tuning.ts';
-import { displayNumber, puzzleNumber } from '../../shared/daily.ts';
-import { GUEST_HEADER, guestUserId } from '../../shared/guest.ts';
+import {
+  displayNumber,
+  msUntilNextPuzzle,
+  puzzleNumber,
+} from '../../shared/daily.ts';
+import { GUEST_HEADER } from '../../shared/guest.ts';
+import { readReminderHour } from '../../shared/reminders.ts';
 import {
   commentAsPlayer,
   getLaunch,
@@ -39,9 +45,10 @@ import {
   stores,
 } from '../core/devvit.ts';
 import type { Kv } from '../core/kv.ts';
+import { adoptGuestGames, guestIds } from '../core/guests.ts';
 import { storeFor } from '../core/launch.ts';
+import { readBoard, type BoardRow } from '../core/leaderboard.ts';
 import {
-  claimGuestGames,
   commentOnResult,
   memoryState,
   listenMemory,
@@ -71,7 +78,11 @@ import {
   saveTuningSettings,
   adoptPuzzleSecret,
 } from '../core/store.ts';
-import { readReminderHour, saveReminderHour } from '../core/reminders.ts';
+import {
+  hasReminder,
+  removeReminder,
+  saveReminder,
+} from '../core/reminders.ts';
 
 export const api = new Hono();
 
@@ -80,10 +91,19 @@ export const api = new Hono();
 const badRequest = (c: Context, message: string) =>
   c.json<ErrorResponse>({ status: 'error', message }, 400);
 
-const needLogin = (c: Context) =>
+const needLogin = (c: Context, toDo: string) =>
   c.json<ErrorResponse>(
-    { status: 'error', message: 'Log in to Reddit to play Pitched.' },
+    { status: 'error', message: `Log in to Reddit to ${toDo}.` },
     401
+  );
+
+const redditRefused = (c: Context) =>
+  c.json<ErrorResponse>(
+    {
+      status: 'error',
+      message: 'Reddit didn’t go for that. Try again in a moment.',
+    },
+    502
   );
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -140,42 +160,59 @@ const getNow = async (): Promise<Now> => {
   };
 };
 
-/** A logged-out player's ID from their browser (see shared/guest.ts), when not logged in. */
-const guestOf = (c: Context): string | undefined =>
-  context.userId ? undefined : guestUserId(c.req.header(GUEST_HEADER));
+/** The IDs this visitor may have played under while logged out (see core/guests.ts). */
+const guestsOf = (c: Context): string[] =>
+  guestIds(context.loid, c.req.header(GUEST_HEADER));
 
-/**
- * Who is playing (logged in, or a guest), the puzzle this post belongs to, and where its data is.
- * Undefined if logged out and the browser sent no guest ID.
- */
+type Player = {
+  userId: string;
+  /** Logged out: they can play, but nothing counts. */
+  guest: boolean;
+};
+
+/** Who is playing. Undefined if they're logged out and nothing tells us which visitor this is. */
+const playerOf = (c: Context): Player | undefined => {
+  if (context.userId) return { userId: context.userId, guest: false };
+  const [userId] = guestsOf(c);
+  return userId ? { userId, guest: true } : undefined;
+};
+
+/** The player, the puzzle this post belongs to, and where its data is. */
 const dailyCtx = async (
   c: Context
 ): Promise<{ kv: Kv; ctx: DailyCtx } | undefined> => {
-  const guest = guestOf(c);
-  const userId = context.userId ?? guest;
-  if (!userId) return undefined;
+  const player = playerOf(c);
+  if (!player) return undefined;
   const { puzzle, puzzleKv, today } = await getNow();
-  return {
-    kv: puzzleKv,
-    ctx: { userId, puzzle, today, guest: guest !== undefined },
-  };
+  return { kv: puzzleKv, ctx: { ...player, puzzle, today } };
 };
 
-/** Whether reminders can be offered to this player, and whether they're on. */
+/** Whether reminders can be offered to this player, and whether they're on in this subreddit. */
 const reminderState = async (
+  kv: Kv,
   userId: string | undefined
 ): Promise<{ available: boolean; on: boolean }> => {
   if (!userId || !(await remindersEnabled()))
     return { available: false, on: false };
-  return { available: true, on: await isOptedIn(userId) };
+  const on = (await hasReminder(kv, userId)) && (await isOptedIn(userId));
+  return { available: true, on };
 };
 
 // ---------- Init ----------
 
 api.get('/init', async (c) => {
   const userId = context.userId;
-  const player = userId ?? guestOf(c);
+  const player = playerOf(c)?.userId;
   const { puzzle, number, puzzleKv, today, kv } = await getNow();
+  if (userId) {
+    try {
+      // They may have just logged in: bring along what they did on this puzzle before that.
+      await adoptGuestGames(puzzleKv, { userId, puzzle, today }, guestsOf(c));
+    } catch (error) {
+      // It's tried again on their next visit. The game should still open.
+      console.error('Keeping logged-out games failed', error);
+    }
+  }
   const [
     settings,
     tuningSettings,
@@ -205,7 +242,7 @@ api.get('/init', async (c) => {
       ? Promise.resolve(null)
       : todayUrl(redis, context.subredditName, today),
     userId ? hasJoined(kv, userId, context.subredditId) : false,
-    reminderState(userId),
+    reminderState(kv, userId),
   ]);
   return c.json<InitResponse>({
     type: 'init',
@@ -213,7 +250,9 @@ api.get('/init', async (c) => {
     number,
     today,
     todayUrl: link,
+    nextInMs: msUntilNextPuzzle(),
     loggedIn: Boolean(userId),
+    needsGuestId: !player,
     subreddit: context.subredditName,
     joined,
     reminders,
@@ -231,7 +270,7 @@ api.get('/init', async (c) => {
  */
 api.post('/settings', async (c) => {
   const userId = context.userId;
-  if (!userId) return needLogin(c);
+  if (!userId) return needLogin(c, 'save your settings');
   const settings = cleanSettings((await readBody(c)).settings);
   const { kv } = await getNow();
   await saveSettings(kv, userId, settings);
@@ -243,7 +282,7 @@ api.post('/settings', async (c) => {
 /** Locks the player's settings for today and hands over the melody. */
 api.post('/memory/start', async (c) => {
   const daily = await dailyCtx(c);
-  if (!daily) return needLogin(c);
+  if (!daily) return needLogin(c, 'play');
   const body = await readBody(c);
   return reply(
     c,
@@ -252,13 +291,14 @@ api.post('/memory/start', async (c) => {
   );
 });
 
-/** Uses up one of the three listens. */
+/** Uses up one of the three listens. A listen sent twice (same ID) uses up one. */
 api.post('/memory/listen', async (c) => {
   const daily = await dailyCtx(c);
-  if (!daily) return needLogin(c);
+  if (!daily) return needLogin(c, 'play');
+  const body = await readBody(c);
   return reply<{ listens: number }, ListenResponse>(
     c,
-    await listenMemory(daily.kv, daily.ctx),
+    await listenMemory(daily.kv, daily.ctx, body.id),
     (v) => v
   );
 });
@@ -266,7 +306,7 @@ api.post('/memory/listen', async (c) => {
 /** Ends listening. From now on, every key press counts. */
 api.post('/memory/ready', async (c) => {
   const daily = await dailyCtx(c);
-  if (!daily) return needLogin(c);
+  if (!daily) return needLogin(c, 'play');
   return reply(
     c,
     await readyMemory(daily.kv, daily.ctx),
@@ -277,7 +317,7 @@ api.post('/memory/ready', async (c) => {
 /** Saves one key press as it happens, so a wrong key can't be undone by reopening the post. */
 api.post('/memory/press', async (c) => {
   const daily = await dailyCtx(c);
-  if (!daily) return needLogin(c);
+  if (!daily) return needLogin(c, 'play');
   const body = await readBody(c);
   return reply<{ saved: number }, PressResponse>(
     c,
@@ -288,7 +328,7 @@ api.post('/memory/press', async (c) => {
 
 api.post('/memory/submit', async (c) => {
   const daily = await dailyCtx(c);
-  if (!daily) return needLogin(c);
+  if (!daily) return needLogin(c, 'play');
   const body = await readBody(c);
   return reply(
     c,
@@ -302,7 +342,7 @@ api.post('/memory/submit', async (c) => {
 /** Saves whether the player prefers hard mode. A game already in progress keeps its own. */
 api.post('/tuning/settings', async (c) => {
   const userId = context.userId;
-  if (!userId) return needLogin(c);
+  if (!userId) return needLogin(c, 'save your settings');
   const settings = cleanTuningSettings((await readBody(c)).settings);
   const { kv } = await getNow();
   await saveTuningSettings(kv, userId, settings);
@@ -312,7 +352,7 @@ api.post('/tuning/settings', async (c) => {
 /** Opens the case: locks hard mode, reveals the instrument and starts the clock. */
 api.post('/tuning/start', async (c) => {
   const daily = await dailyCtx(c);
-  if (!daily) return needLogin(c);
+  if (!daily) return needLogin(c, 'play');
   const body = await readBody(c);
   return reply(
     c,
@@ -324,7 +364,7 @@ api.post('/tuning/start', async (c) => {
 /** Stops the clock and marks each string. */
 api.post('/tuning/submit', async (c) => {
   const daily = await dailyCtx(c);
-  if (!daily) return needLogin(c);
+  if (!daily) return needLogin(c, 'play');
   const body = await readBody(c);
   return reply(
     c,
@@ -333,72 +373,46 @@ api.post('/tuning/submit', async (c) => {
   );
 });
 
-// ---------- After logging in ----------
+// ---------- Reminders ----------
 
 /**
- * Moves the games this browser played logged out (on this post's puzzle) to the account
- * that's now logged in. The browser sends its guest ID once, right after logging in.
- */
-api.post('/guest/claim', async (c) => {
-  const userId = context.userId;
-  if (!userId) return needLogin(c);
-  const guest = guestUserId((await readBody(c)).guest);
-  if (!guest) return badRequest(c, 'No guest games to keep.');
-  const { puzzle, puzzleKv, today } = await getNow();
-  const moved = await claimGuestGames(
-    puzzleKv,
-    { userId, puzzle, today },
-    guest
-  );
-  return c.json<ClaimResponse>({ moved });
-});
-
-// ---------- Streak reminders ----------
-
-/**
- * Turns the daily streak reminder on or off. `hour` is when to send it, in UTC: the browser
- * works out 6 pm where the player is. Only while the `reminders` app setting is on.
+ * Turns the player's daily reminder in this subreddit on or off. `hour` is when to send it, in UTC
+ * (see shared/reminders.ts). Only while the `reminders` app setting is on.
  */
 api.post('/reminders', async (c) => {
   const userId = context.userId;
-  if (!userId) return needLogin(c);
+  if (!userId) return needLogin(c, 'get reminders');
   if (!(await remindersEnabled()))
-    return badRequest(c, 'Reminders aren’t available yet.');
-  const body = await readBody(c);
-  if (typeof body.on !== 'boolean') return badRequest(c, 'Say on or off.');
+    return badRequest(c, 'Reminders aren’t ready yet.');
+  const { on, hour: hourInput } = await readBody(c);
+  const hour = readReminderHour(hourInput);
+  if (typeof on !== 'boolean' || (on && hour === undefined))
+    return badRequest(c, 'That didn’t work. Try again.');
+  const { kv } = await getNow();
+  // Off takes effect here first, so it sticks even if Reddit's side fails.
+  if (!on) await removeReminder(kv, userId);
   try {
-    if (!(await setOptedIn(body.on)))
-      throw new Error('Reddit refused the change');
+    if (!(await setOptedIn(on))) return redditRefused(c);
   } catch (error) {
     console.error('Changing reminders failed', error);
-    return c.json<ErrorResponse>(
-      {
-        status: 'error',
-        message: 'Reddit didn’t accept that. Try again in a moment.',
-      },
-      502
-    );
+    return redditRefused(c);
   }
-  const hour = readReminderHour(body.hour);
-  if (body.on && hour !== undefined) {
-    const { kv } = await getNow();
-    await saveReminderHour(kv, userId, hour);
-  }
-  return c.json<RemindersResponse>({ on: body.on });
+  if (on && hour !== undefined) await saveReminder(kv, userId, hour);
+  return c.json<RemindersResponse>({ on });
 });
 
 // ---------- Comment ----------
 
 /**
  * Posts the player's result as a comment on this post, from their own account (runAs USER).
- * Only called when the player presses "Post comment"; Pitched never comments on its own.
+ * Only called when the player presses "Post my score" or "Post comment"; Pitched never comments on
+ * its own.
  */
 api.post('/comment', async (c) => {
   const userId = context.userId;
   const postId = context.postId;
-  if (!userId) return needLogin(c);
-  if (!postId)
-    return badRequest(c, 'Open a Pitched post to share your result.');
+  if (!userId) return needLogin(c, 'share your score');
+  if (!postId) return badRequest(c, 'Open a Pitched post to share your score.');
   const body = await readBody(c);
   const { puzzle, number, puzzleKv } = await getNow();
   const outcome = await commentOnResult(
@@ -421,18 +435,12 @@ api.post('/comment', async (c) => {
  */
 api.post('/join', async (c) => {
   const userId = context.userId;
-  if (!userId) return needLogin(c);
+  if (!userId) return needLogin(c, 'join');
   try {
     await reddit.subscribeToCurrentSubreddit();
   } catch (error) {
     console.error('Joining the subreddit failed', error);
-    return c.json<ErrorResponse>(
-      {
-        status: 'error',
-        message: 'Reddit didn’t accept that. Try again in a moment.',
-      },
-      502
-    );
+    return redditRefused(c);
   }
   const { kv } = await getNow();
   await saveJoined(kv, userId, context.subredditId);
@@ -478,77 +486,64 @@ const usernames = async (
 
 api.get('/leaderboard', async (c) => {
   const { puzzle, number, puzzleKv, today, kv } = await getNow();
-  const top = (from: Kv, key: string) =>
-    from.zRange(key, 0, 9, { by: 'rank', reverse: true });
-  const memoryKey = keys.dayScores(puzzle, 'memory');
-  const tuningKey = keys.dayScores(puzzle, 'tuning');
-  const [memory, tuning, allTime, zen, memoryPlayers, tuningPlayers] =
-    await Promise.all([
-      top(puzzleKv, memoryKey),
-      top(puzzleKv, tuningKey),
-      top(kv, keys.lifetime()),
-      top(kv, keys.zenBoard()),
-      puzzleKv.zCard(memoryKey),
-      puzzleKv.zCard(tuningKey),
-    ]);
+  const me = context.userId;
+  const daily = (mode: Mode) =>
+    readBoard(puzzleKv, keys.dayScores(puzzle, mode), true, me);
+  const [memory, tuning, allTime, zen] = await Promise.all([
+    daily('memory'),
+    daily('tuning'),
+    readBoard(kv, keys.lifetime(), false, me),
+    readBoard(kv, keys.zenBoard(), false, me),
+  ]);
+  const boards = { memory, tuning, allTime, zen };
   const names = await usernames(
     kv,
     [
       ...new Set(
-        [...memory, ...tuning, ...allTime, ...zen].map((e) => e.member)
+        Object.values(boards).flatMap((b) => b.rows.map((r) => r.userId))
       ),
     ],
     today
   );
-  const toEntries = (
-    rows: { member: string; score: number }[]
-  ): LeaderboardEntry[] =>
-    rows
-      .flatMap((row) => {
-        const username = names.get(row.member);
-        return username
-          ? [
-              {
-                username,
-                score: row.score,
-                me: row.member === context.userId,
-                rank: 0,
-              },
-            ]
-          : [];
-      })
-      .map((entry, i) => ({ ...entry, rank: i + 1 }));
+  const entries = (rows: BoardRow[]): LeaderboardEntry[] =>
+    rows.flatMap(({ userId, ...row }) => {
+      const username = names.get(userId);
+      return username ? [{ ...row, username, me: userId === me }] : [];
+    });
+  const shown: Record<Board, LeaderboardEntry[]> = {
+    memory: entries(memory.rows),
+    tuning: entries(tuning.rows),
+    allTime: entries(allTime.rows),
+    zen: entries(zen.rows),
+  };
   return c.json<LeaderboardResponse>({
     puzzle,
     number,
-    players: { memory: memoryPlayers, tuning: tuningPlayers },
-    memory: toEntries(memory),
-    tuning: toEntries(tuning),
-    allTime: toEntries(allTime),
-    zen: toEntries(zen),
+    players: { memory: memory.players, tuning: tuning.players },
+    boards: shown,
   });
 });
 
 // ---------- Zen ----------
 
 api.post('/zen/start', async (c) => {
-  const userId = context.userId;
-  if (!userId) return needLogin(c);
+  const player = playerOf(c);
+  if (!player) return needLogin(c, 'play Zen');
   const body = await readBody(c);
   const { kv, today } = await getNow();
   return c.json<ZenStartResponse>(
-    await startZen(kv, userId, today, randomUUID(), body.settings)
+    await startZen(kv, player.userId, today, randomUUID(), body.settings)
   );
 });
 
 api.post('/zen/phrase', async (c) => {
-  const userId = context.userId;
-  if (!userId) return needLogin(c);
+  const player = playerOf(c);
+  if (!player) return needLogin(c, 'play Zen');
   const body = await readBody(c);
   const { kv } = await getNow();
   return reply(
     c,
-    await zenPhrase(kv, userId, body.index, body.played),
+    await zenPhrase(kv, player.userId, body.index, body.played, player.guest),
     (v): ZenPhraseResponse => v
   );
 });

@@ -29,12 +29,17 @@ export type Kv = {
   ): Promise<number>;
   zRem(key: string, members: string[]): Promise<number>;
   zScore(key: string, member: string): Promise<number | undefined>;
+  /** 0 for the lowest score. */
+  zRank(key: string, member: string): Promise<number | undefined>;
   zCard(key: string): Promise<number>;
+  /** By score, Devvit returns at most 1,000 members unless `limit` says otherwise. */
   zRange(
     key: string,
     start: number,
     stop: number,
-    options?: { by: 'rank' | 'score'; reverse?: boolean }
+    options?:
+      | { by: 'rank'; reverse?: boolean }
+      | { by: 'score'; limit?: { offset: number; count: number } }
   ): Promise<{ member: string; score: number }[]>;
 };
 
@@ -56,6 +61,7 @@ export const withPrefix = (kv: Kv, prefix: string): Kv => {
     zAdd: (key, ...members) => kv.zAdd(at(key), ...members),
     zRem: (key, members) => kv.zRem(at(key), members),
     zScore: (key, member) => kv.zScore(at(key), member),
+    zRank: (key, member) => kv.zRank(at(key), member),
     zCard: (key) => kv.zCard(at(key)),
     zRange: (key, start, stop, options) =>
       kv.zRange(at(key), start, stop, options),

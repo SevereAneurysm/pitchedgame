@@ -289,17 +289,18 @@ export const gradeTuning = (
 export type TuningSummary = {
   /** The number players see, or null before launch. */
   number: number | null;
-  /** e.g. "Viola", or "Bass guitar in Drop D". */
-  tuning: string;
   settings: TuningSettings;
   grade: TuningGrade;
 };
 
-/** The small auto-generated line at the bottom of a Tuning comment. */
+/**
+ * The small auto-generated line at the bottom of a Tuning comment.
+ * It never names the instrument: people read the comments before they've opened the case.
+ */
 export const tuningResultLine = (r: TuningSummary): string =>
   [
     puzzleName(r.number),
-    `Tuning: ${r.tuning}`,
+    'Tuning',
     `Score: ${formatPoints(r.grade.points)}/${formatPoints(TUNING_MAX_POINTS)}`,
     `Average: ${Math.round(r.grade.averageCents)}¢ off`,
     `Time: ${formatClock(r.grade.seconds)}`,

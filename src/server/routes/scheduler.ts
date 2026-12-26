@@ -5,7 +5,7 @@ import { puzzleNumber } from '../../shared/daily.ts';
 import {
   checkAccount,
   getLaunch,
-  notifier,
+  notify,
   postDeps,
   remindersEnabled,
   stores,
@@ -18,9 +18,9 @@ import { keys, sweepUsers } from '../core/store.ts';
 export const scheduler = new Hono();
 
 /**
- * Runs every hour (see devvit.json).
- * - The first run after 00:00 UTC posts the new puzzle; later runs do nothing
- *   unless an earlier attempt failed.
+ * Runs every 10 minutes (see devvit.json).
+ * - The first run after 00:00 UTC posts the new puzzle. Later runs do nothing, unless that failed:
+ *   then the puzzle is 10 minutes late, not an hour.
  * - Each run also checks a few player accounts and wipes the data of any
  *   that Reddit no longer knows (deleted accounts).
  */
@@ -42,25 +42,23 @@ scheduler.post('/daily-post', async (c) => {
   return c.json({}, 200);
 });
 
-/**
- * Runs every hour (see devvit.json), a quarter past. Sends the streak reminders due this hour.
- * Does nothing unless the `reminders` app setting is on and today's post is up.
- */
-scheduler.post('/streak-reminders', async (c) => {
+/** Runs every hour, a quarter past (see devvit.json). Sends the reminders due by now. */
+scheduler.post('/reminders', async (c) => {
   try {
     if (!(await remindersEnabled())) return c.json({}, 200);
-    const today = puzzleNumber();
+    const now = Date.now();
+    const today = puzzleNumber(now);
     const link = await redis.get(keys.dayPost(today));
+    // No post today, or a moderator deleted it: there's nothing to link to.
     if (!link || !isT3(link)) return c.json({}, 200);
-    const kv = storeFor(stores, today, await getLaunch());
-    const sent = await sendReminders(kv, notifier, {
-      today,
-      hourUtc: new Date().getUTCHours(),
-      link,
-    });
-    if (sent > 0) console.log(`Sent ${sent} streak reminder(s)`);
+    const sent = await sendReminders(
+      storeFor(stores, today, await getLaunch()),
+      notify,
+      { today, hourUtc: new Date(now).getUTCHours(), link }
+    );
+    if (sent > 0) console.log(`Sent ${sent} reminder(s)`);
   } catch (error) {
-    console.error('Streak reminders failed', error);
+    console.error('Reminders failed', error);
   }
   return c.json({}, 200);
 });

@@ -1,46 +1,45 @@
-// Streak reminders: one push notification a day, in the evening where the player lives, to players
-// who turned reminders on and haven't played today.
+// Daily reminders: at most one push notification a day, to players who asked for one in this
+// subreddit, have a streak to lose and haven't played yet today.
 //
-// Push notifications are a Reddit beta that Reddit has to approve an app for, and Reddit approves
-// every notification's wording. Until then, the `reminders` app setting stays off and none of this
-// runs (see routes/api.ts and routes/scheduler.ts).
+// Push notifications are a Reddit beta. Reddit has to approve Pitched for it, and the wording below
+// too. Until then the `reminders` app setting stays off and none of this runs.
 //
-// Whether a player is opted in is kept by Reddit, never here. Pitched only keeps the hour (UTC) to
-// send at, and the last day it sent one, on the player's user record.
+// Reddit keeps its own list of who has notifications on for Pitched, and refuses to send to anyone
+// else. Pitched keeps who asked in each subreddit, so someone who plays in three of them isn't
+// reminded three times a day.
 
+import { LAST_UTC_HOUR } from '../../shared/reminders.ts';
 import { currentStreak } from '../../shared/streak.ts';
 import type { Kv } from './kv.ts';
-import { keys } from './store.ts';
+import { tryLock } from './lock.ts';
+import { keys, readStreak, toInt } from './store.ts';
 
-/** Reddit's limits: title up to 60 characters, body up to 100. Reddit reviews this wording. */
-export const REMINDER_TITLE = 'Today’s Pitched is ready';
-export const STREAK_BODY = 'Play now to keep your {{streak}}-day streak going.';
-export const FRESH_BODY = 'A new melody and a mystery instrument are waiting.';
+/** Reddit's limits are 60 characters for the title and 100 for the body. */
+export const REMINDER_TITLE = 'Keep your {{streak}}-day streak going';
+export const REMINDER_BODY =
+  'You haven’t played today’s Pitched yet. It only takes a few minutes.';
 
-/** 6 pm in the player's time zone, as their browser works it out, in UTC. 6 pm UTC if unknown. */
-export const DEFAULT_REMINDER_HOUR = 18;
+/** The most Reddit takes in one go. */
+const BATCH = 1000;
+/** If an hourly run is missed, later ones still send its reminders, up to this late. */
+const HOURS_LATE = 2;
 
-/** Reddit takes up to 1000 recipients per call and lists up to 1000 users per page. */
-const PAGE_SIZE = 1000;
-/** Enough pages for 50,000 opted-in players in one hourly run. */
-const MAX_PAGES = 50;
-
-/** A whole hour of the day, 0 to 23, or undefined. */
-export const readReminderHour = (value: unknown): number | undefined =>
-  typeof value === 'number' &&
-  Number.isInteger(value) &&
-  value >= 0 &&
-  value <= 23
-    ? value
-    : undefined;
-
-export const saveReminderHour = async (
+export const saveReminder = async (
   kv: Kv,
   userId: string,
   hour: number
 ): Promise<void> => {
-  await kv.hSet(keys.user(userId), { remindHour: String(hour) });
+  await kv.zAdd(keys.reminders(), { member: userId, score: hour });
+  // So their data is found and deleted if their account goes.
+  await kv.zAdd(keys.users(), { member: userId, score: Date.now() });
 };
+
+export const removeReminder = async (kv: Kv, userId: string): Promise<void> => {
+  await kv.zRem(keys.reminders(), [userId]);
+};
+
+export const hasReminder = async (kv: Kv, userId: string): Promise<boolean> =>
+  (await kv.zScore(keys.reminders(), userId)) !== undefined;
 
 export type Recipient = {
   userId: string;
@@ -48,82 +47,72 @@ export type Recipient = {
   data: Record<string, string>;
 };
 
-/** The parts of Reddit's notifications client that reminders use. */
-export type Notifier = {
-  listOptedIn: (
-    after: string | undefined,
-    limit: number
-  ) => Promise<{ userIds: string[]; next?: string | undefined }>;
-  send: (message: {
-    title: string;
-    body: string;
-    recipients: Recipient[];
-  }) => Promise<void>;
-};
+/** Sends one message to many players. Returns the ones Reddit refused. */
+export type SendReminders = (message: {
+  title: string;
+  body: string;
+  recipients: Recipient[];
+}) => Promise<string[]>;
 
-const toInt = (value: string | undefined): number => {
-  const n = Number(value);
-  return Number.isFinite(n) ? Math.trunc(n) : 0;
-};
-
-/**
- * Sends today's reminders that are due this hour. `link` is today's post.
- * Skips players who have no record in this subreddit, have played today, chose another hour,
- * or already got today's reminder. Returns how many were sent.
- */
+/** Sends the reminders due by this hour, linking to today's post. Returns how many were sent. */
 export const sendReminders = async (
   kv: Kv,
-  notifier: Notifier,
+  send: SendReminders,
   opts: { today: number; hourUtc: number; link: string }
 ): Promise<number> => {
-  const { today, hourUtc, link } = opts;
+  // Two runs at once could both find the same player waiting.
+  const release = await tryLock(kv, 'reminders:lock');
+  if (!release) return 0;
+  try {
+    return await sendDue(kv, send, opts);
+  } finally {
+    await release();
+  }
+};
+
+const sendDue = async (
+  kv: Kv,
+  send: SendReminders,
+  { today, hourUtc, link }: { today: number; hourUtc: number; link: string }
+): Promise<number> => {
   let sent = 0;
-  let after: string | undefined;
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const { userIds, next } = await notifier.listOptedIn(after, PAGE_SIZE);
-    const withStreak: Recipient[] = [];
-    const fresh: Recipient[] = [];
-    for (const userId of userIds) {
-      const data = await kv.hGetAll(keys.user(userId));
-      // Opted in, but never played in this subreddit: leave them to the subreddit they play in.
-      if (Object.keys(data).length === 0) continue;
-      const hour =
-        data.remindHour === undefined
-          ? DEFAULT_REMINDER_HOUR
-          : (readReminderHour(toInt(data.remindHour)) ?? DEFAULT_REMINDER_HOUR);
-      if (hour !== hourUtc) continue;
-      if (toInt(data.lastDay) >= today) continue;
-      if (toInt(data.remindedDay) >= today) continue;
-      const streak = currentStreak(
-        {
-          lastDay: toInt(data.lastDay),
-          streak: toInt(data.streak),
-          bestStreak: toInt(data.bestStreak),
-        },
-        today
-      );
-      if (streak > 0)
-        withStreak.push({ userId, link, data: { streak: String(streak) } });
-      else fresh.push({ userId, link, data: {} });
-    }
-    for (const [body, recipients] of [
-      [STREAK_BODY, withStreak],
-      [FRESH_BODY, fresh],
-    ] as const) {
-      if (recipients.length === 0) continue;
+  for (let offset = 0; ; offset += BATCH) {
+    const due = await kv.zRange(
+      keys.reminders(),
+      hourUtc - HOURS_LATE,
+      Math.min(hourUtc, LAST_UTC_HOUR),
+      { by: 'score', limit: { offset, count: BATCH } }
+    );
+    const waiting = await Promise.all(
+      due.map(async ({ member }): Promise<Recipient | undefined> => {
+        const data = await kv.hGetAll(keys.user(member));
+        if (toInt(data.lastDay) >= today) return undefined; // Played already.
+        if (toInt(data.remindedDay) >= today) return undefined;
+        const streak = currentStreak(readStreak(data), today);
+        return streak > 0
+          ? { userId: member, link, data: { streak: String(streak) } }
+          : undefined;
+      })
+    );
+    const recipients = waiting.filter((r) => r !== undefined);
+    if (recipients.length > 0) {
+      // Marked before sending: if something goes wrong halfway, missing a reminder is better
+      // than getting it twice.
+      const mark = (userId: string, day: number) =>
+        kv.hSet(keys.user(userId), { remindedDay: String(day) });
+      await Promise.all(recipients.map((r) => mark(r.userId, today)));
       try {
-        await notifier.send({ title: REMINDER_TITLE, body, recipients });
+        const refused = await send({
+          title: REMINDER_TITLE,
+          body: REMINDER_BODY,
+          recipients,
+        });
+        await Promise.all(refused.map((id) => mark(id, today - 1)));
+        sent += recipients.length - refused.length;
       } catch (error) {
         console.error('Sending reminders failed', error);
-        continue;
       }
-      for (const r of recipients) {
-        await kv.hSet(keys.user(r.userId), { remindedDay: String(today) });
-      }
-      sent += recipients.length;
     }
-    if (!next) break;
-    after = next;
+    if (due.length < BATCH) return sent;
   }
-  return sent;
 };

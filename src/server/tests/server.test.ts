@@ -30,6 +30,7 @@ import {
   ensureDailyPost,
   ensureScoreThread,
   forgetPost,
+  forgetScoreThread,
   puzzleForPost,
   todayUrl,
   type PostDeps,
@@ -262,16 +263,37 @@ void test('listens: at most three, and none after playing starts', async () => {
   assert.equal((await listenMemory(kv, ctx)).ok, false);
 });
 
-void test('listens: two tabs listening at once use up one listen', async () => {
+void test('listens: two tabs use up two, and one listen sent twice uses up one', async () => {
   const kv = createFakeKv();
   value(await startMemory(kv, ctx, DEFAULT_SETTINGS));
-  await Promise.all([listenMemory(kv, ctx), listenMemory(kv, ctx)]);
-  const state = await memoryState(kv, TODAY, TODAY, USER);
-  if (state.status !== 'listening') assert.fail(state.status);
-  assert.equal(state.listens, 1);
+  await Promise.all([
+    listenMemory(kv, ctx, 'tab-a'),
+    listenMemory(kv, ctx, 'tab-b'),
+  ]);
+  assert.equal(value(await listenMemory(kv, ctx, 'c')).listens, 3);
+  // The reply got lost, so the browser asks again. It's still the third listen.
+  assert.equal(value(await listenMemory(kv, ctx, 'c')).listens, 3);
+  assert.equal((await listenMemory(kv, ctx, 'd')).ok, false);
 });
 
-// ---------- Settings lock ----------
+void test('listens: a listen in one tab can’t undo playing in another', async () => {
+  // Every order the two requests could interleave in.
+  for (let i = 0; i < 20; i++) {
+    const kv = createFakeKv();
+    value(await startMemory(kv, ctx, DEFAULT_SETTINGS));
+    const wait = () => new Promise((r) => setTimeout(r, Math.random() * 3));
+    await Promise.all([
+      wait().then(() => listenMemory(kv, ctx)),
+      wait().then(async () => {
+        await readyMemory(kv, ctx);
+        await pressMemory(kv, ctx, 0, 60);
+      }),
+    ]);
+    const state = await memoryState(kv, TODAY, TODAY, USER);
+    if (state.status !== 'playing') assert.fail(state.status);
+    assert.deepEqual(state.played, [60]);
+  }
+});
 
 void test('settings lock: changing settings mid-attempt does not change the multiplier', async () => {
   const kv = createFakeKv();
@@ -351,8 +373,9 @@ void test('scoring: Zen phrases are marked on the server and must come in order'
     zenPhrase(kv, USER, 0, target),
     zenPhrase(kv, USER, 0, target),
   ]);
-  const okCount = [a, b].filter((o) => o.ok).length;
-  assert.equal(okCount, 1);
+  // Marked once; a phrase sent again gets the same marks back.
+  assert.deepEqual(value(a), value(b));
+  assert.equal(value(a).score, 1000);
   const best = (await getStats(kv, USER, TODAY)).zenBest;
   assert.equal(best, 1000);
 });
@@ -377,7 +400,13 @@ void test('zen: losing all lives ends the run and only the best run is kept', as
   assert.equal(worse.newBest, false);
   assert.equal((await getStats(kv, USER, TODAY)).zenBest, 4000);
   assert.equal(await kv.zScore(keys.zenBoard(), USER), 4000);
-  assert.equal(await kv.get(keys.zenRun(USER)), undefined);
+  // If the last phrase's reply got lost, sending it again still shows how the run ended.
+  const again = await zenPhrase(kv, USER, worse.nextIndex - 1, []);
+  assert.deepEqual(value(again), worse);
+  assert.equal((await zenPhrase(kv, USER, worse.nextIndex, [])).ok, false);
+  // Whatever is left of a run is gone within a day.
+  const at = kv.expiresAt(keys.zenRun(USER));
+  assert.ok(at !== undefined && at <= Date.now() + 24 * 60 * 60 * 1000);
 });
 
 // ---------- Comments ----------
@@ -707,6 +736,18 @@ void test('scores comment: ready with the daily post, and forgotten with it', as
   );
 });
 
+void test('scores comment: if a moderator deletes it, the next share starts a new one', async () => {
+  const kv = createFakeKv();
+  let made = 0;
+  const thread = () =>
+    ensureScoreThread(kv, 't3_x', async () => `t1_scores${++made}`);
+  assert.equal(await thread(), 't1_scores1');
+  await forgetScoreThread(kv, 't3_x', 't1_someone_else');
+  assert.equal(await thread(), 't1_scores1');
+  await forgetScoreThread(kv, 't3_x', 't1_scores1');
+  assert.equal(await thread(), 't1_scores2');
+});
+
 void test('scores comment: only results shared without words go there', async () => {
   for (const [text, scoreOnly] of [
     ['', true],
@@ -879,4 +920,17 @@ void test('wipe: the account check works through a big list in batches', async (
   await sweepUsers(kv, lookup, TODAY, 50);
   await sweepUsers(kv, lookup, TODAY, 50);
   assert.equal(calls, 120);
+});
+
+void test('wipe: accounts that can’t be checked don’t hold up the others', async () => {
+  const kv = createFakeKv();
+  const old = Date.now() - 2 * 24 * 60 * 60 * 1000;
+  for (let i = 0; i < 60; i++)
+    await kv.zAdd(keys.users(), { member: `t2_stuck${i}`, score: old + i });
+  await kv.zAdd(keys.users(), { member: USER, score: old + 1000 });
+  const lookup = async (id: string): Promise<AccountCheck> =>
+    id === USER ? 'gone' : 'unknown';
+  assert.equal(await sweepUsers(kv, lookup, TODAY, 50), 0);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(await sweepUsers(kv, lookup, TODAY, 50), 1);
 });
