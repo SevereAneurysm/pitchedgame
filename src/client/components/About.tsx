@@ -121,12 +121,12 @@ const Licences = ({ onClose }: { onClose: () => void }) => {
   return (
     <Sheet title="Licences" onClose={onClose}>
       <p className="muted text-sm mb-2">
-        Pitched is built with these open-source libraries and fonts. Tap one to
+        Pitched is made with these open-source libraries and fonts. Tap one to
         read its licence.
       </p>
       {failed && (
         <p className="text-sm">
-          The list didn’t load. Close this and try again.
+          The list couldn’t load. Close this and try again.
         </p>
       )}
       {!licences && !failed && <p className="muted text-sm">Loading…</p>}

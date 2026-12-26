@@ -60,7 +60,7 @@ export type MemoryState =
 export type TuningResult = {
   puzzle: number;
   instrument: InstrumentId;
-  /** e.g. "Viola", or "Bass guitar in Drop D". */
+  /** e.g. "Viola", or "Bass guitar (Drop D)". */
   tuning: string;
   settings: TuningSettings;
   grade: TuningGrade;
@@ -102,6 +102,8 @@ export type InitResponse = {
   loggedIn: boolean;
   /** Logged out, and Reddit didn't say which visitor this is: the browser needs an ID of its own. */
   needsGuestId: boolean;
+  /** How many games just moved to this account because they were played before logging in. */
+  kept: number;
   /** The subreddit this post is in, without the r/. */
   subreddit: string;
   /** Whether the player has already joined it with Pitched's Join button. */

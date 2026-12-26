@@ -204,10 +204,15 @@ api.get('/init', async (c) => {
   const userId = context.userId;
   const player = playerOf(c)?.userId;
   const { puzzle, number, puzzleKv, today, kv } = await getNow();
+  let kept = 0;
   if (userId) {
     try {
       // They may have just logged in: bring along what they did on this puzzle before that.
-      await adoptGuestGames(puzzleKv, { userId, puzzle, today }, guestsOf(c));
+      kept = await adoptGuestGames(
+        puzzleKv,
+        { userId, puzzle, today },
+        guestsOf(c)
+      );
     } catch (error) {
       // It's tried again on their next visit. The game should still open.
       console.error('Keeping logged-out games failed', error);
@@ -253,6 +258,7 @@ api.get('/init', async (c) => {
     nextInMs: msUntilNextPuzzle(),
     loggedIn: Boolean(userId),
     needsGuestId: !player,
+    kept,
     subreddit: context.subredditName,
     joined,
     reminders,

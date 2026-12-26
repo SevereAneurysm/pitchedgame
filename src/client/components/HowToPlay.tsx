@@ -9,9 +9,7 @@ type HowToPlayProps = {
 export const HowToPlay = ({ onClose, onOpenAbout }: HowToPlayProps) => (
   <Sheet title="How to play" onClose={onClose}>
     <div className="flex flex-col gap-3 text-[0.95rem] leading-relaxed">
-      <p>
-        Finish either one of two games to keep your streak.
-      </p>
+      <p>Finish either one of two games to keep your streak.</p>
 
       <h3 className="display text-xl mt-1">Memory</h3>
       <p>
@@ -47,9 +45,8 @@ export const HowToPlay = ({ onClose, onOpenAbout }: HowToPlayProps) => (
 
       <h3 className="display text-xl mt-1">Tuning</h3>
       <p>
-        Tune a random instrument by ear. Drag a
-        peg up or down to turn it, tap a string to pluck it, and tap a note
-        below to hear what it should be.
+        Tune a random instrument by ear. Drag a peg up or down to turn it, tap a
+        string to pluck it, and tap a note below to hear what it should be.
       </p>
       <div className="flex flex-col gap-1.5">
         <p>
@@ -69,15 +66,20 @@ export const HowToPlay = ({ onClose, onOpenAbout }: HowToPlayProps) => (
         A cent is a hundredth of the step between two neighbouring piano keys.
       </p>
       <p>
-        Your score is based on both accuracy and speed. Hard mode
-        only gives you a note to match for the lowest string, and doubles your
-        points.
+        Your score is based on both accuracy and speed. Hard mode only gives you
+        a note to match for the lowest string, and doubles your points.
+      </p>
+
+      <h3 className="display text-xl mt-1">Both games</h3>
+      <p>
+        You get one go at each. If two players tie, the faster one ranks higher.
+        Once you’ve finished, you can practise it as many times as you like.
       </p>
 
       <p className="muted text-sm">
-        On a computer you can also use your keyboard. In Memory, use A S D F G H J K
-        L and W E T Y U O P for the white and black keys respectively. In Tuning,
-        press Tab to select a peg and the arrow keys to turn it.
+        On a computer you can also use your keyboard. In Memory, use A S D F G H
+        J K L and W E T Y U O P for the white and black keys respectively. In
+        Tuning, press Tab to select a peg and the arrow keys to turn it.
       </p>
       <AboutLinks onOpen={onOpenAbout} />
     </div>

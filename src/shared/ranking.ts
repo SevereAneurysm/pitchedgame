@@ -23,3 +23,6 @@ export const readRankScore = (
   const slow = 1 - (speed - EDGE) / (1 - 2 * EDGE);
   return { points, seconds: Math.max(0, slow * SLOWEST_SECONDS) };
 };
+
+/** How many players a leaderboard shows. Yours comes after them if you're further down. */
+export const TOP_PLAYERS = 10;

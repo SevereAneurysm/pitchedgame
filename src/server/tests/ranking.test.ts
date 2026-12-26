@@ -3,8 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_SETTINGS } from '../../shared/game.ts';
-import { rankScore, readRankScore } from '../../shared/ranking.ts';
-import { readBoard, TOP } from '../core/leaderboard.ts';
+import {
+  rankScore,
+  readRankScore,
+  TOP_PLAYERS as TOP,
+} from '../../shared/ranking.ts';
+import { readBoard } from '../core/leaderboard.ts';
 import {
   memoryState,
   readyMemory,

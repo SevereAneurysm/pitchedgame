@@ -1,8 +1,12 @@
-// A logged-out player's random ID, kept in this browser so an attempt in progress survives
-// reopening the post, and so their games can be kept once they log in (see shared/guest.ts).
+// A random ID for a logged-out player, kept in this browser. It's only made when Reddit doesn't
+// tell the server which visitor this is (see server/core/guests.ts), so most players never get one.
 
 const KEY = 'pitched:guest';
 
+/** After logging in, when what they'd already played came along. */
+export const KEPT_MESSAGE = 'You’re logged in, and your game came with you!';
+
+/** Used when storage is unavailable: the ID then lasts as long as the page. */
 let memoryOnly: string | null = null;
 
 const newId = (): string => {
@@ -13,38 +17,31 @@ const newId = (): string => {
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(
     ''
   );
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join('-');
 };
 
-/** This browser's guest ID, made on first use. */
-export const guestId = (): string => {
-  try {
-    const saved = window.localStorage.getItem(KEY);
-    if (saved) return saved;
-    const id = newId();
-    window.localStorage.setItem(KEY, id);
-    return id;
-  } catch {
-    // Storage can be unavailable: keep an ID for this page only.
-    memoryOnly ??= newId();
-    return memoryOnly;
-  }
-};
-
-/** The guest ID, if this browser ever played logged out. Doesn't make one. */
+/** This browser's guest ID, if it has one. */
 export const savedGuestId = (): string | null => {
   try {
-    return window.localStorage.getItem(KEY);
+    return window.localStorage.getItem(KEY) ?? memoryOnly;
   } catch {
     return memoryOnly;
   }
 };
 
-export const forgetGuestId = (): void => {
-  memoryOnly = null;
+/** Makes this browser a guest ID, unless it already has one. */
+export const makeGuestId = (): void => {
+  if (savedGuestId()) return;
+  memoryOnly = newId();
   try {
-    window.localStorage.removeItem(KEY);
+    window.localStorage.setItem(KEY, memoryOnly);
   } catch {
-    // Nothing to forget.
+    // Kept for this page only.
   }
 };

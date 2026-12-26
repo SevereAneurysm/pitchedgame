@@ -6,26 +6,29 @@ import {
   showsGuideNote,
   showsKeyLabels,
   ZEN_LIVES,
+  ZEN_PASS_ACCURACY,
   type Settings,
 } from '../../shared/game';
 import { zenMelody, type Melody } from '../../shared/melody';
 import { Keyboard } from '../components/Keyboard';
-import {
-  Lives,
-  LogInToPlay,
-  SettingsLine,
-  Slots,
-  SoundReminder,
-} from '../components/bits';
+import { Aids } from '../components/Aids';
+import { Lives, SettingsLine, Slots, SoundReminder } from '../components/bits';
 import { usePlayback } from '../hooks/usePlayback';
-import { errorText, isRetryable, request } from '../lib/api';
-import { withRetry } from '../../shared/retry';
+import { ApiError, errorText, requestSafely } from '../lib/api';
 import { playKey, unlockAudio } from '../lib/audio';
+import { logIn } from '../lib/login';
 import { spellerFor } from '../lib/spelling';
-import { Aids } from './Memory';
 
 type Phase =
-  'intro' | 'listen' | 'count' | 'play' | 'marking' | 'feedback' | 'over';
+  | 'intro'
+  | 'listen'
+  | 'count'
+  | 'play'
+  | 'marking'
+  /** The phrase didn't reach the server. It can be sent again. */
+  | 'stuck'
+  | 'feedback'
+  | 'over';
 
 type Run = {
   seed: string;
@@ -36,8 +39,11 @@ type Run = {
 };
 
 type ZenProps = {
-  /** Hidden screens stay mounted (so a run survives a tab switch) but ignore key presses. */
-  visible: boolean;
+  /**
+   * Whether key presses should reach this screen. Hidden screens stay mounted, so a run survives
+   * a tab switch.
+   */
+  active: boolean;
   loggedIn: boolean;
   settings: Settings;
   bestSoFar: number;
@@ -49,7 +55,7 @@ type ZenProps = {
 const SILENT_BEATS = 4;
 
 export const Zen = ({
-  visible,
+  active: listening,
   loggedIn,
   settings,
   bestSoFar,
@@ -66,6 +72,9 @@ export const Zen = ({
   const [last, setLast] = useState<ZenPhraseResponse | null>(null);
   const [runSettings, setRunSettings] = useState<Settings>(settings);
   const [error, setError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  // Quick key presses can arrive before the screen redraws.
+  const latest = useRef<number[]>([]);
   const timers = useRef<number[]>([]);
 
   const active = phase !== 'intro' && phase !== 'over';
@@ -83,6 +92,7 @@ export const Zen = ({
   const playPhrase = async (seed: string, index: number, aids: Settings) => {
     const m = zenMelody(seed, index);
     setMelody(m);
+    latest.current = [];
     setPlayed([]);
     setLast(null);
     setPhase('listen');
@@ -102,9 +112,10 @@ export const Zen = ({
 
   const start = async () => {
     setError(null);
+    setStarting(true);
     try {
       await unlockAudio();
-      const res = await request<ZenStartResponse>('/api/zen/start', {
+      const res = await requestSafely<ZenStartResponse>('/api/zen/start', {
         settings,
       });
       const fresh = {
@@ -116,25 +127,25 @@ export const Zen = ({
       };
       setRunSettings(settings);
       setRun(fresh);
-      await playPhrase(fresh.seed, fresh.index, settings);
+      void playPhrase(fresh.seed, fresh.index, settings);
     } catch (e) {
       setError(errorText(e));
       setPhase('intro');
+    } finally {
+      setStarting(false);
     }
   };
 
   const submit = async (notes: number[]) => {
     if (!run) return;
     setPhase('marking');
+    setError(null);
     try {
-      const res = await withRetry(
-        () =>
-          request<ZenPhraseResponse>('/api/zen/phrase', {
-            index: run.index,
-            played: notes,
-          }),
-        isRetryable
-      );
+      // Sending it twice is safe: a phrase is only marked once.
+      const res = await requestSafely<ZenPhraseResponse>('/api/zen/phrase', {
+        index: run.index,
+        played: notes,
+      });
       setLast(res);
       setRun({
         ...run,
@@ -146,18 +157,20 @@ export const Zen = ({
       if (res.newBest) onBest(res.best);
       setPhase(res.gameOver ? 'over' : 'feedback');
     } catch (e) {
-      // There are no marks to show, so go back to the start screen, where a new run can begin.
       setError(errorText(e));
-      setPhase('intro');
+      // A lost connection shouldn't cost them the run. A run the server has ended is over, though.
+      setPhase(e instanceof ApiError && e.status === 400 ? 'intro' : 'stuck');
     }
   };
 
   const onPress = (midi: number) => {
     void unlockAudio().then(() => playKey(midi));
     if (phase !== 'play' || !melody) return;
-    const next = [...played, midi];
-    setPlayed(next);
-    if (next.length === melody.notes.length) void submit(next);
+    if (latest.current.length >= melody.notes.length) return;
+    latest.current = [...latest.current, midi];
+    setPlayed(latest.current);
+    if (latest.current.length === melody.notes.length)
+      void submit(latest.current);
   };
 
   const replay = async () => {
@@ -184,19 +197,17 @@ export const Zen = ({
       phase === 'feedback' ||
       phase === 'over');
 
+  const best = loggedIn ? Math.max(bestSoFar, run?.best ?? 0) : 0;
+
   let body;
-  if (!loggedIn) {
-    body = (
-      <LogInToPlay why="Zen keeps your best run on your Reddit account." />
-    );
-  } else if (phase === 'intro') {
+  if (phase === 'intro') {
     body = (
       <div className="flex flex-col items-center text-center">
-        <p className="text-lg mb-1">Endless practice with short phrases.</p>
+        <p className="text-lg mb-1">Short phrases, for as long as you last.</p>
         <p className="muted mb-4">
-          Hear each phrase once. After a bar of silence, play it back. A phrase
-          under {formatPercent(0.6)} accuracy costs a life. You have {ZEN_LIVES}
-          .
+          You hear each one once. Wait a bar, then play it back. Get less than{' '}
+          {formatPercent(ZEN_PASS_ACCURACY)} right and you lose one of your{' '}
+          {ZEN_LIVES} lives.
         </p>
         <div className="mb-5">
           <SettingsLine settings={settings} onOpen={openSettings} />
@@ -205,13 +216,14 @@ export const Zen = ({
         <button
           type="button"
           className="btn btn-primary"
+          disabled={starting}
           onClick={() => void start()}
         >
           Start Zen
         </button>
         <p className="muted text-xs mt-3">
-          Best run: {formatPoints(Math.max(bestSoFar, run?.best ?? 0))}. Zen
-          only counts toward your best run.
+          {best > 0 ? `Your best run is ${formatPoints(best)}. ` : ''}
+          Zen doesn’t count toward your points or streak.
         </p>
       </div>
     );
@@ -232,20 +244,28 @@ export const Zen = ({
     body = (
       <div className="text-center">
         <p className="muted text-sm mb-1">Get ready</p>
-        <p
-          className="display text-6xl"
-          style={{ color: 'var(--lamp)' }}
-          aria-live="polite"
-        >
+        <p className="display text-6xl lamp" aria-live="polite">
           {count}
         </p>
       </div>
     );
-  } else if ((phase === 'play' || phase === 'marking') && melody) {
+  } else if (
+    (phase === 'play' || phase === 'marking' || phase === 'stuck') &&
+    melody
+  ) {
     body = (
       <div className="text-center">
         <p className="display text-2xl mb-3">Your turn</p>
         <Slots count={melody.notes.length} filled={played.length} />
+        {phase === 'stuck' && (
+          <button
+            type="button"
+            className="btn btn-primary mt-4"
+            onClick={() => void submit(played)}
+          >
+            Try again
+          </button>
+        )}
         {guide !== null && (
           <p className="muted text-sm mt-3">The dot marks the first note.</p>
         )}
@@ -254,7 +274,7 @@ export const Zen = ({
   } else if ((phase === 'feedback' || phase === 'over') && last && melody) {
     body = (
       <div className="flex flex-col items-center gap-3 text-center">
-        {phase === 'over' && <p className="display text-3xl">Run over</p>}
+        {phase === 'over' && <p className="display text-3xl">That’s it!</p>}
         <Slots
           count={last.marks.length}
           marks={last.marks}
@@ -262,7 +282,7 @@ export const Zen = ({
           large
         />
         <p>
-          <span className="display text-2xl" style={{ color: 'var(--lamp)' }}>
+          <span className="display text-2xl lamp">
             +{formatPoints(last.points)}
           </span>{' '}
           <span className="muted text-sm">
@@ -270,14 +290,16 @@ export const Zen = ({
           </span>
         </p>
         {last.lostLife && phase !== 'over' && (
-          <p className="text-sm">That one cost a life.</p>
+          <p className="text-sm">You lost a life on that one.</p>
         )}
         {phase === 'over' && (
           <p className="muted">
-            Final score {formatPoints(last.score)}.{' '}
-            {last.newBest
-              ? 'A new best run!'
-              : `Your best is ${formatPoints(last.best)}.`}
+            You scored {formatPoints(last.score)}.{' '}
+            {!loggedIn
+              ? 'Log in and we’ll remember your best run.'
+              : last.score >= last.best && last.score > 0
+                ? 'That’s your best run yet!'
+                : `Your best is ${formatPoints(last.best)}.`}
           </p>
         )}
         <div className="flex gap-2">
@@ -289,6 +311,11 @@ export const Zen = ({
           >
             Play answer
           </button>
+          {phase === 'over' && !loggedIn && (
+            <button type="button" className="btn btn-quiet" onClick={logIn}>
+              Log in
+            </button>
+          )}
           {phase === 'feedback' && run ? (
             <button
               type="button"
@@ -302,7 +329,7 @@ export const Zen = ({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={playback.playing}
+              disabled={playback.playing || starting}
               onClick={() => void start()}
             >
               Play again
@@ -315,7 +342,7 @@ export const Zen = ({
 
   return (
     <>
-      <div className="flex-1 overflow-y-auto px-4 pt-3 pb-4 flex flex-col items-center">
+      <div className="screen">
         <header className="w-full flex items-baseline justify-between mb-4">
           <h1 className="display text-2xl">Zen</h1>
           {run && phase !== 'intro' && (
@@ -332,11 +359,7 @@ export const Zen = ({
           {body}
         </div>
         {error && (
-          <p
-            className="text-sm mt-3 text-center"
-            style={{ color: 'var(--red)' }}
-            role="alert"
-          >
+          <p className="error text-sm mt-3 text-center" role="alert">
             {error}
           </p>
         )}
@@ -349,7 +372,7 @@ export const Zen = ({
         }
         speller={speller}
         guide={guide}
-        enabled={keyboardEnabled && visible}
+        enabled={keyboardEnabled && listening}
         onPress={onPress}
       />
     </>

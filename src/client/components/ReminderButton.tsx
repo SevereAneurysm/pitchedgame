@@ -1,17 +1,17 @@
-// The bell in the top bar: turns the daily streak reminder on or off, and shows which it is.
-// Reddit requires a clear on/off control on the first screen. Only shown once the `reminders`
-// app setting is on (after Reddit approves Pitched for push notifications).
+// The daily reminder's switch: a bell in the top bar, and an offer after a finished game.
+// Only shown once the `reminders` app setting is on (after Reddit approves Pitched for push
+// notifications). Reddit wants a clear on/off control on the first screen, so the bell stays there.
 
 import { useState } from 'react';
 import { errorText, toast } from '../lib/api';
-import { setReminders } from '../lib/reminders';
+import { reminderTime, setReminders } from '../lib/reminders';
 
-type ReminderButtonProps = {
+type ReminderProps = {
   on: boolean;
   onChange: (on: boolean) => void;
 };
 
-export const ReminderButton = ({ on, onChange }: ReminderButtonProps) => {
+const useReminder = ({ on, onChange }: ReminderProps) => {
   const [busy, setBusy] = useState(false);
   const flip = async () => {
     setBusy(true);
@@ -23,13 +23,20 @@ export const ReminderButton = ({ on, onChange }: ReminderButtonProps) => {
       setBusy(false);
     }
   };
+  return { busy, flip };
+};
+
+export const ReminderBell = (props: ReminderProps) => {
+  const { on } = props;
+  const { busy, flip } = useReminder(props);
+  const label = on ? 'Daily reminder is on' : 'Daily reminder is off';
   return (
     <button
       type="button"
       className="icon-btn"
-      aria-label={on ? 'Daily reminder on' : 'Daily reminder off'}
+      aria-label={label}
       aria-pressed={on}
-      title={on ? 'Daily reminder on' : 'Daily reminder off'}
+      title={label}
       disabled={busy}
       onClick={() => void flip()}
     >
@@ -61,40 +68,28 @@ export const ReminderButton = ({ on, onChange }: ReminderButtonProps) => {
   );
 };
 
-/** Under a finished game, while reminders are off: one tap to keep the streak in mind. */
+/** After a finished game: one tap to be reminded tomorrow. */
 export const ReminderOffer = ({
-  streak,
   onChange,
+  main,
 }: {
-  streak: number;
   onChange: (on: boolean) => void;
+  /** Whether this is the screen's main button, or a smaller one under it. */
+  main: boolean;
 }) => {
-  const [busy, setBusy] = useState(false);
-  const turnOn = async () => {
-    setBusy(true);
-    try {
-      onChange(await setReminders(true));
-    } catch (e) {
-      toast(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { busy, flip } = useReminder({ on: false, onChange });
   return (
-    <div className="flex flex-col items-center gap-1.5 text-center w-full">
+    <div className="flex flex-col items-center gap-1.5 w-full">
       <button
         type="button"
-        className="btn btn-quiet w-full"
+        className={`btn w-full ${main ? 'btn-primary' : 'btn-quiet'}`}
         disabled={busy}
-        onClick={() => void turnOn()}
+        onClick={() => void flip()}
       >
-        {streak > 1
-          ? `Remind me to keep my ${streak}-day streak`
-          : 'Remind me tomorrow'}
+        Remind me tomorrow
       </button>
       <p className="muted text-xs">
-        Optional. At most one reminder a day, at 6 pm your time, only if you
-        haven’t played. Turn it off with the bell.
+        One nudge around {reminderTime()}, only if you haven’t played.
       </p>
     </div>
   );

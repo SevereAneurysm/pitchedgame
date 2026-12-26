@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
-  ClaimResponse,
   InitResponse,
   MemoryState,
   TuningState,
@@ -11,9 +10,10 @@ import { DEFAULT_TUNING_SETTINGS, type TuningSettings } from '../shared/tuning';
 import { AboutSheet, ReportButton, type AboutPage } from './components/About';
 import { HowToPlay } from './components/HowToPlay';
 import { SettingsPanel } from './components/SettingsPanel';
-import { ReminderButton, ReminderOffer } from './components/ReminderButton';
-import { errorText, request, toast } from './lib/api';
-import { forgetGuestId, guestId, savedGuestId } from './lib/guest';
+import { EndCard } from './components/EndCard';
+import { ReminderBell } from './components/ReminderButton';
+import { errorText, request, requestSafely, toast } from './lib/api';
+import { KEPT_MESSAGE, makeGuestId } from './lib/guest';
 import { unlockAudio } from './lib/audio';
 import { unlockStrings } from './lib/strings';
 import { Memory } from './screens/Memory';
@@ -48,29 +48,17 @@ const markHelpSeen = () => {
   }
 };
 
+const underWay = (s: MemoryState | TuningState): boolean =>
+  s.status === 'listening' || s.status === 'playing';
+
 /**
- * Right after logging in: keeps the games this browser played logged out on this puzzle.
- * Resolves true if any were kept, so the game can load again with them.
+ * The state to show after loading again while the game is open. A game under way here carries on,
+ * unless it was finished somewhere else.
  */
-const keepGuestGames = async (): Promise<boolean> => {
-  const guest = savedGuestId();
-  if (!guest) return false;
-  try {
-    const res = await request<ClaimResponse>('/api/guest/claim', { guest });
-    forgetGuestId();
-    if (res.moved > 0) {
-      toast(
-        res.moved === 1
-          ? 'Your game is saved to your account.'
-          : 'Your games are saved to your account.'
-      );
-      return true;
-    }
-  } catch {
-    // Try again next time the game opens.
-  }
-  return false;
-};
+const keepPlaying = <T extends MemoryState | TuningState>(
+  mine: T,
+  theirs: T
+): T => (underWay(mine) && theirs.status !== 'done' ? mine : theirs);
 
 /** Open on whichever daily game is still to play. */
 const firstTab = (memory: MemoryState, tuning: TuningState): Tab =>
@@ -87,7 +75,7 @@ const otherLabel = (
   status === 'new'
     ? `Play today’s ${name}`
     : status === 'listening' || status === 'playing'
-      ? `Finish your ${name}`
+      ? `Finish ${name}`
       : null;
 
 export const App = () => {
@@ -107,29 +95,105 @@ export const App = () => {
   const [zenActive, setZenActive] = useState(false);
   const [joined, setJoined] = useState(false);
   const [reminderOn, setReminderOn] = useState(false);
+  /** When the next puzzle comes, by this device's clock. */
+  const [nextAt, setNextAt] = useState(Infinity);
+  const loading = useRef(false);
+  const lastLoad = useRef(0);
+  /** Goes up when Memory should start afresh from what the server has. */
+  const [memoryRound, setMemoryRound] = useState(0);
+  const memoryNow = useRef(memory);
+  /** Memory is waiting for the server or playing the melody, so it knows best. */
+  const memoryBusy = useRef(false);
+  const onMemoryBusy = useCallback((busy: boolean) => {
+    memoryBusy.current = busy;
+  }, []);
+  useEffect(() => {
+    memoryNow.current = memory;
+  });
+
+  /** Everything that can change while the game is open. `serverWins`: even over a game under way. */
+  const update = useCallback((data: InitResponse, serverWins: boolean) => {
+    if (data.needsGuestId) makeGuestId();
+    if (data.kept > 0) toast(KEPT_MESSAGE);
+    setInit(data);
+    setNextAt(Date.now() + data.nextInMs);
+    setTuning((mine) =>
+      serverWins ? data.tuning : keepPlaying(mine, data.tuning)
+    );
+    if (serverWins) {
+      setMemory(data.memory);
+      setMemoryRound((n) => n + 1);
+    } else if (!memoryBusy.current) {
+      setMemory((mine) => keepPlaying(mine, data.memory));
+      if (underWay(data.memory) && !underWay(memoryNow.current))
+        setMemoryRound((n) => n + 1);
+    }
+    setStats(data.stats);
+    setJoined((was) => was || data.joined);
+    setReminderOn(data.reminders.on);
+  }, []);
+
+  const open = useCallback(
+    (data: InitResponse) => {
+      update(data, true);
+      setSettings(data.settings);
+      setTuningSettings(data.tuningSettings);
+      setTab(firstTab(data.memory, data.tuning));
+      if (data.stats.played === 0 && !seenHelp()) setPanel('help');
+    },
+    [update]
+  );
 
   useEffect(() => {
-    const load = () => request<InitResponse>('/api/init');
-    load()
-      .then(async (first) => {
-        // Logged in after playing logged out: keep those games, then load with them.
-        const data =
-          first.loggedIn && (await keepGuestGames()) ? await load() : first;
-        // Logged out: make this browser's guest ID, so a game can be resumed and kept later.
-        if (!data.loggedIn) guestId();
-        setInit(data);
-        setMemory(data.memory);
-        setTuning(data.tuning);
-        setTuningSettings(data.tuningSettings);
-        setTab(firstTab(data.memory, data.tuning));
-        setSettings(data.settings);
-        setStats(data.stats);
-        setJoined(data.joined);
-        setReminderOn(data.reminders.on);
-        if (data.stats.played === 0 && !seenHelp()) setPanel('help');
-      })
+    requestSafely<InitResponse>('/api/init')
+      .then(open)
       .catch((e: unknown) => setLoadError(errorText(e)));
-  }, []);
+  }, [open]);
+
+  const refresh = useCallback(
+    (serverWins: boolean) => {
+      if (loading.current) return;
+      loading.current = true;
+      lastLoad.current = Date.now();
+      requestSafely<InitResponse>('/api/init')
+        .then((data) => update(data, serverWins))
+        .catch(() => undefined) // The game still works. It tries again later.
+        .finally(() => {
+          loading.current = false;
+        });
+    },
+    [update]
+  );
+  /** The server turned something down, so this copy of the game is out of date. */
+  const onStale = useCallback(() => refresh(true), [refresh]);
+
+  // The game can be left open for a long time. Load again when the next puzzle comes, while
+  // today's post is still on its way, and when a logged-out player comes back (maybe logged in).
+  const waitingForPost =
+    init !== null && init.puzzle !== init.today && init.todayUrl === null;
+  const loggedOut = init !== null && !init.loggedIn;
+  useEffect(() => {
+    if (!init) return;
+    const check = (cameBack: boolean) => {
+      const now = Date.now();
+      const since = now - lastLoad.current;
+      const due =
+        (now > nextAt && since > 15_000) ||
+        (waitingForPost && since > 30_000) ||
+        (cameBack && loggedOut && since > 2000);
+      if (!due || document.hidden) return;
+      refresh(false);
+    };
+    const timer = window.setInterval(() => check(false), 5000);
+    const back = () => check(true);
+    window.addEventListener('focus', back);
+    document.addEventListener('visibilitychange', back);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', back);
+      document.removeEventListener('visibilitychange', back);
+    };
+  }, [init, nextAt, waitingForPost, loggedOut, refresh]);
 
   // Phones only allow sound after a tap: wake the audio on the first one.
   useEffect(() => {
@@ -153,7 +217,7 @@ export const App = () => {
   if (loadError) {
     return (
       <div className="h-full flex flex-col items-center justify-center p-6 text-center">
-        <p className="display text-2xl mb-2">Pitched didn’t load</p>
+        <p className="display text-2xl mb-2">Pitched couldn’t load</p>
         <p className="muted mb-4">{loadError}</p>
         <button
           type="button"
@@ -181,9 +245,9 @@ export const App = () => {
     memory.status === 'listening' || memory.status === 'playing';
   const lockedReason =
     tab === 'memory' && memoryLocked
-      ? 'You’ve started today’s Memory, so its settings are locked until you finish. Key labels can still change.'
+      ? 'You can’t change these until you finish today’s Memory, except for key labels.'
       : tab === 'zen' && zenActive
-        ? 'Settings are locked during a Zen run. Key labels can still change.'
+        ? 'You can’t change these in the middle of a run, except for key labels.'
         : null;
   const panelSettings: Settings =
     lockedReason && tab === 'memory' && memoryLocked
@@ -194,21 +258,42 @@ export const App = () => {
     const updated = lockedReason ? { ...settings, labels: next.labels } : next;
     setSettings(updated);
     if (init.loggedIn) {
+      // Not sent again if it fails: a late retry could undo a newer change.
       request('/api/settings', { settings: updated }).catch(() => undefined);
     }
   };
 
-  const reminderOffer =
-    init.reminders.available && !reminderOn ? (
-      <ReminderOffer streak={stats.streak} onChange={setReminderOn} />
-    ) : null;
-
   const openOther = (label: string | null, to: Tab) =>
     label === null ? null : { label, onOpen: () => setTab(to) };
 
+  /** Both games end the same way, apart from which other game is left. */
+  const endCard =
+    (other: { label: string; onOpen: () => void } | null) =>
+    (finished: boolean) => (
+      <EndCard
+        puzzle={init.puzzle}
+        today={init.today}
+        todayUrl={init.todayUrl}
+        nextAt={nextAt}
+        loggedIn={init.loggedIn}
+        finished={finished}
+        streak={stats.streak}
+        subreddit={init.subreddit}
+        joined={joined}
+        onJoined={() => setJoined(true)}
+        canRemind={init.reminders.available && !reminderOn}
+        onReminders={setReminderOn}
+        other={other}
+        goZen={() => setTab('zen')}
+      />
+    );
+
+  // Someone who starts just before midnight can still share when they finish.
+  const canShare = init.loggedIn && init.puzzle >= init.today - 1;
+
   return (
     <div className="h-full flex flex-col max-w-xl mx-auto">
-      <nav className="flex items-center justify-between gap-2 px-3 pt-2">
+      <nav className="flex items-center justify-between gap-1 px-3 pt-2">
         <div className="tabs" role="tablist" aria-label="Pitched">
           {TABS.map((t) => (
             <button
@@ -225,7 +310,7 @@ export const App = () => {
         </div>
         <div className="flex">
           {init.reminders.available && (
-            <ReminderButton on={reminderOn} onChange={setReminderOn} />
+            <ReminderBell on={reminderOn} onChange={setReminderOn} />
           )}
           <button
             type="button"
@@ -296,49 +381,43 @@ export const App = () => {
 
       <main className="flex-1 min-h-0 flex flex-col" hidden={tab !== 'memory'}>
         <Memory
+          key={memoryRound}
           puzzle={init.puzzle}
           number={init.number}
-          today={init.today}
-          todayUrl={init.todayUrl}
-          loggedIn={init.loggedIn}
-          subreddit={init.subreddit}
-          joined={joined}
-          onJoined={() => setJoined(true)}
           memory={memory}
           setMemory={setMemory}
           settings={settings}
-          stats={stats}
           setStats={setStats}
           openSettings={() => setPanel('settings')}
-          other={openOther(otherLabel(tuning.status, 'Tuning'), 'tuning')}
-          reminderOffer={reminderOffer}
-          goZen={() => setTab('zen')}
-          visible={tab === 'memory'}
+          canShare={canShare}
+          endCard={endCard(
+            openOther(otherLabel(tuning.status, 'Tuning'), 'tuning')
+          )}
+          onStale={onStale}
+          onBusy={onMemoryBusy}
+          active={tab === 'memory' && panel === null}
         />
       </main>
       <main className="flex-1 min-h-0 flex flex-col" hidden={tab !== 'tuning'}>
         <Tuning
           puzzle={init.puzzle}
           number={init.number}
-          today={init.today}
-          todayUrl={init.todayUrl}
           loggedIn={init.loggedIn}
-          subreddit={init.subreddit}
-          joined={joined}
-          onJoined={() => setJoined(true)}
           tuning={tuning}
           setTuning={setTuning}
           settings={tuningSettings}
           setSettings={setTuningSettings}
           setStats={setStats}
-          other={openOther(otherLabel(memory.status, 'Memory'), 'memory')}
-          reminderOffer={reminderOffer}
-          goZen={() => setTab('zen')}
+          canShare={canShare}
+          endCard={endCard(
+            openOther(otherLabel(memory.status, 'Memory'), 'memory')
+          )}
+          onStale={onStale}
         />
       </main>
       <main className="flex-1 min-h-0 flex flex-col" hidden={tab !== 'zen'}>
         <Zen
-          visible={tab === 'zen'}
+          active={tab === 'zen' && panel === null}
           loggedIn={init.loggedIn}
           settings={settings}
           bestSoFar={stats.zenBest}

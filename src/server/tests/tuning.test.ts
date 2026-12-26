@@ -190,7 +190,7 @@ void test('titles name the tuning only when it is not the usual one', () => {
   const [standard, dropD] = bass.tunings;
   assert.ok(standard && dropD);
   assert.equal(tuningTitle(bass, standard), 'Bass guitar');
-  assert.equal(tuningTitle(bass, dropD), 'Bass guitar in Drop D');
+  assert.equal(tuningTitle(bass, dropD), 'Bass guitar (Drop D)');
 });
 
 void test('puzzles: the same for everyone, always clearly out of tune, all instruments come up', () => {

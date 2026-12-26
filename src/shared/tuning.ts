@@ -121,11 +121,11 @@ export const instrumentById = (id: InstrumentId): Instrument => {
   return found;
 };
 
-/** e.g. "Viola", or "Bass guitar in Drop D" when the tuning isn't the usual one. */
+/** e.g. "Viola", or "Bass guitar (Drop D)" when the tuning isn't the usual one. */
 export const tuningTitle = (instrument: Instrument, tuning: Tuning): string =>
   tuning.name === instrument.tunings[0]?.name
     ? instrument.name
-    : `${instrument.name} in ${tuning.name}`;
+    : `${instrument.name} (${tuning.name})`;
 
 /** A string can't be tuned further than this from its target, either way. */
 export const MAX_PEG_CENTS = 600;

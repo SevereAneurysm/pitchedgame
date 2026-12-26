@@ -1,67 +1,63 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import type {
+  ListenRequest,
+  ListenResponse,
   MemoryState,
   MemoryStateResponse,
-  ListenResponse,
   PressResponse,
   SubmitResponse,
   UserStats,
 } from '../../shared/api';
+import { puzzleName } from '../../shared/daily';
 import {
   formatPercent,
   formatPoints,
-  MEMORY_LISTENS,
   MAX_POINTS,
+  MEMORY_LISTENS,
   resultLine,
   showsGuideNote,
   showsKeyLabels,
   type Settings,
 } from '../../shared/game';
-import { puzzleName } from '../../shared/daily';
 import type { Melody } from '../../shared/melody';
+import { formatClock } from '../../shared/pitch';
 import { syncPresses, type PendingPress } from '../../shared/press';
-import { Keyboard } from '../components/Keyboard';
-import { Staff } from '../components/Staff';
+import { Aids } from '../components/Aids';
 import {
-  KeepGuestGame,
-  NoteNames,
   PuzzleHeader,
   SettingsLine,
   Slots,
   SoundReminder,
+  StandingLine,
   Stat,
 } from '../components/bits';
-import { CommentComposer } from '../components/CommentComposer';
-import { JoinButton } from '../components/JoinButton';
-import { NextUp } from '../components/NextUp';
+import { Keyboard } from '../components/Keyboard';
+import { ShareCard } from '../components/ShareCard';
 import { usePlayback } from '../hooks/usePlayback';
-import { errorText, isRetryable, request } from '../lib/api';
-import { withRetry } from '../../shared/retry';
+import { ApiError, errorText, request, requestSafely } from '../lib/api';
 import { playKey, unlockAudio } from '../lib/audio';
 import { keyName, spellerFor } from '../lib/spelling';
+import { PracticeMemory } from './PracticeMemory';
 
 type MemoryProps = {
   puzzle: number;
   /** "Pitched #number", or null before launch (a preview). */
   number: number | null;
-  today: number;
-  todayUrl: string | null;
-  loggedIn: boolean;
-  /** The offer to turn on streak reminders, shown under a finished game. */
-  reminderOffer: ReactNode;
-  subreddit: string;
-  joined: boolean;
-  onJoined: () => void;
   memory: MemoryState;
   setMemory: (memory: MemoryState) => void;
   settings: Settings;
-  stats: UserStats;
   setStats: (stats: UserStats) => void;
   openSettings: () => void;
-  /** Tuning, if there's still something to do there. */
-  other: { label: string; onOpen: () => void } | null;
-  goZen: () => void;
-  visible: boolean;
+  /** Whether a finished game can be shared: logged in, and not an old puzzle. */
+  canShare: boolean;
+  /** What to do next, at the bottom of a finished or missed puzzle. */
+  endCard: (finished: boolean) => ReactNode;
+  /** The server says this puzzle has moved on (midnight passed): load it again. */
+  onStale: () => void;
+  /** While this is waiting for the server or playing the melody, leave its state alone. */
+  onBusy: (busy: boolean) => void;
+  /** Whether key presses should reach this screen. */
+  active: boolean;
 };
 
 const melodyOf = (memory: MemoryState): Melody | null =>
@@ -73,8 +69,13 @@ const sendPress = async (press: PendingPress): Promise<number> =>
 const waitBeforeRetry = (attempt: number): Promise<void> =>
   new Promise((resolve) => window.setTimeout(resolve, 300 * attempt));
 
+/** A new ID for each listen, so one that has to be sent twice only uses up one. */
+const newListen = (): ListenRequest => ({
+  id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+});
+
 export const Memory = (props: MemoryProps) => {
-  const { puzzle, memory, setMemory, settings, loggedIn } = props;
+  const { puzzle, memory, setMemory, settings } = props;
   const playback = usePlayback();
   const [played, setPlayed] = useState<number[]>(() =>
     memory.status === 'playing' ? memory.played : []
@@ -82,8 +83,11 @@ export const Memory = (props: MemoryProps) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [replay, setReplay] = useState<'answer' | 'mine' | null>(null);
-  const [composing, setComposing] = useState(false);
-  const onComposerOpen = useCallback((open: boolean) => setComposing(open), []);
+  const [writing, setWriting] = useState(false);
+  const onWritingChange = useCallback((on: boolean) => setWriting(on), []);
+  const [practising, setPractising] = useState(false);
+  // Told once if there's no sound. After that they can go on without it if they want to.
+  const warned = useRef(false);
   // Key presses are sent one after another, so the server always gets them in order.
   const pressQueue = useRef<Promise<unknown>>(Promise.resolve());
   // What the player has pressed, and how many of those presses the server says it has saved.
@@ -107,18 +111,34 @@ export const Memory = (props: MemoryProps) => {
 
   const run = async (task: () => Promise<void>) => {
     setBusy(true);
+    props.onBusy(true);
     setError(null);
     try {
       await task();
     } catch (e) {
       setError(errorText(e));
+      if (e instanceof ApiError && e.status === 400) props.onStale();
     } finally {
       setBusy(false);
+      props.onBusy(false);
     }
   };
 
+  /** Checks there's sound before a listen is used up. */
+  const soundWorks = async (): Promise<boolean> => {
+    if ((await unlockAudio()) || warned.current) return true;
+    warned.current = true;
+    setError(
+      'There’s no sound yet. Check your volume and any other apps playing, then tap again.'
+    );
+    return false;
+  };
+
   const enterPlay = async () => {
-    const res = await request<MemoryStateResponse>('/api/memory/ready', {});
+    const res = await requestSafely<MemoryStateResponse>(
+      '/api/memory/ready',
+      {}
+    );
     const resumed = res.memory.status === 'playing' ? res.memory.played : [];
     playedRef.current = resumed;
     savedRef.current = resumed.length;
@@ -128,10 +148,12 @@ export const Memory = (props: MemoryProps) => {
 
   const listen = (state: Extract<MemoryState, { status: 'listening' }>) =>
     run(async () => {
-      await unlockAudio();
-      const res = await request<ListenResponse>('/api/memory/listen', {});
-      const next = { ...state, listens: res.listens };
-      setMemory(next);
+      if (!(await soundWorks())) return;
+      const res = await requestSafely<ListenResponse>(
+        '/api/memory/listen',
+        newListen()
+      );
+      setMemory({ ...state, listens: res.listens });
       setBusy(false);
       await playback.play(state.melody, {
         chord: true,
@@ -142,28 +164,31 @@ export const Memory = (props: MemoryProps) => {
 
   const start = () =>
     run(async () => {
-      await unlockAudio();
-      const res = await request<MemoryStateResponse>('/api/memory/start', {
-        settings,
-      });
-      setMemory(res.memory);
-      if (
-        res.memory.status === 'listening' &&
-        res.memory.listens < MEMORY_LISTENS
-      ) {
+      if (!(await soundWorks())) return;
+      const res = await requestSafely<MemoryStateResponse>(
+        '/api/memory/start',
+        { settings }
+      );
+      const state = res.memory;
+      if (state.status === 'playing') {
+        // Already under way in another tab: pick up from there.
+        await enterPlay();
+        return;
+      }
+      setMemory(state);
+      if (state.status === 'listening' && state.listens < MEMORY_LISTENS) {
         setBusy(false);
-        await listen(res.memory);
+        await listen(state);
       }
     });
 
   const submit = (notes: number[]) =>
     run(async () => {
       await pressQueue.current;
-      // The server hands back the first result on a repeat submit, so retrying is safe.
-      const res = await withRetry(
-        () => request<SubmitResponse>('/api/memory/submit', { played: notes }),
-        isRetryable
-      );
+      // Sending it twice is safe: the server hands back the first result.
+      const res = await requestSafely<SubmitResponse>('/api/memory/submit', {
+        played: notes,
+      });
       setMemory(res.memory);
       props.setStats(res.stats);
     });
@@ -171,8 +196,9 @@ export const Memory = (props: MemoryProps) => {
   const onPress = (midi: number) => {
     void unlockAudio().then(() => playKey(midi));
     if (memory.status !== 'playing' || busy) return;
-    if (played.length >= noteCount) return;
-    const next = [...played, midi];
+    // From the ref, not the state: two quick presses can arrive before the screen redraws.
+    if (playedRef.current.length >= noteCount) return;
+    const next = [...playedRef.current, midi];
     playedRef.current = next;
     setPlayed(next);
     if (next.length === noteCount) {
@@ -209,6 +235,12 @@ export const Memory = (props: MemoryProps) => {
     setReplay(null);
   };
 
+  const practise = () => {
+    playback.stop();
+    setReplay(null);
+    setPractising(true);
+  };
+
   // ----- What the keyboard shows -----
 
   const listening = memory.status === 'listening';
@@ -241,8 +273,8 @@ export const Memory = (props: MemoryProps) => {
           Listen to a short melody, then play it back from memory.
         </p>
         <p className="muted mb-4">
-          You can listen {MEMORY_LISTENS} times. Then play all {noteCount}{' '}
-          notes. Every key press counts.
+          You can hear it {MEMORY_LISTENS} times. After that, every key you
+          press counts!
         </p>
         <div className="mb-5">
           <SettingsLine settings={settings} onOpen={props.openSettings} />
@@ -257,7 +289,7 @@ export const Memory = (props: MemoryProps) => {
           Start listening
         </button>
         <p className="muted text-xs mt-3">
-          Starting locks your settings for today’s puzzle.
+          You can’t change your settings once you start.
         </p>
       </Centered>
     );
@@ -270,7 +302,9 @@ export const Memory = (props: MemoryProps) => {
             ? `Listen ${memory.listens} of ${MEMORY_LISTENS}`
             : memory.listens === 0
               ? 'Ready when you are.'
-              : `You’ve listened ${memory.listens} of ${MEMORY_LISTENS} times.`}
+              : left === 0
+                ? 'That was your last listen.'
+                : `${left} ${left === 1 ? 'listen' : 'listens'} left.`}
         </p>
         <Aids
           melody={memory.melody}
@@ -284,19 +318,17 @@ export const Memory = (props: MemoryProps) => {
             {left > 0 && (
               <button
                 type="button"
-                className="btn btn-primary"
+                className={`btn ${memory.listens === 0 ? 'btn-primary' : 'btn-quiet'}`}
                 disabled={busy}
                 onClick={() => void listen(memory)}
               >
-                {memory.listens === 0
-                  ? 'Listen'
-                  : `Listen again (${left} left)`}
+                {memory.listens === 0 ? 'Listen' : 'Listen again'}
               </button>
             )}
             {memory.listens > 0 && (
               <button
                 type="button"
-                className="btn btn-quiet"
+                className="btn btn-primary"
                 disabled={busy}
                 onClick={() => void run(enterPlay)}
               >
@@ -313,17 +345,17 @@ export const Memory = (props: MemoryProps) => {
         <p className="display text-2xl mb-1">Your turn</p>
         <p className="muted mb-4">
           Play all {noteCount} notes from memory.
-          {guide !== null ? ' The dot marks the first note.' : ''}
+          {guide !== null ? ' The dot marks the first one.' : ''}
         </p>
         <Slots count={noteCount} filled={played.length} />
         {busy && <p className="muted text-sm mt-3">Marking…</p>}
-        {!busy && error && played.length === noteCount && (
+        {!busy && played.length >= noteCount && (
           <button
             type="button"
             className="btn btn-primary mt-4"
             onClick={() => void submit(played)}
           >
-            Try again
+            See how I did
           </button>
         )}
       </Centered>
@@ -343,103 +375,119 @@ export const Memory = (props: MemoryProps) => {
             {formatPoints(r.points)}
           </div>
           <div className="muted text-sm mt-1">
-            points out of {formatPoints(MAX_POINTS)}
+            out of {formatPoints(MAX_POINTS)} points
           </div>
+          <StandingLine standing={memory.standing} />
         </div>
         <div className="stat-grid w-full">
           <Stat value={formatPercent(r.accuracy)} label="Accuracy" />
           <Stat value={`${r.multiplier.toFixed(1)}x`} label="Multiplier" />
-          <Stat value={String(props.stats.streak)} label="Day streak" />
+          <Stat
+            value={r.seconds === undefined ? '–' : formatClock(r.seconds)}
+            label="Time"
+          />
         </div>
-        <div className="flex gap-2 w-full">
-          <button
-            type="button"
-            className="btn btn-primary flex-1"
-            disabled={playback.playing}
-            onClick={() => void playAnswer(false)}
-          >
-            Play answer
-          </button>
-          <button
-            type="button"
-            className="btn btn-quiet flex-1"
-            disabled={playback.playing}
-            onClick={() => void playAnswer(true)}
-          >
-            Play mine
-          </button>
-        </div>
-        {memory.melody && (
-          <p className="muted text-xs -mt-2">
+        {props.endCard(true)}
+        {props.canShare && (
+          <ShareCard
+            mode="memory"
+            line={resultLine({ ...r, number: props.number })}
+            commented={r.commented}
+            onPosted={() =>
+              setMemory({ ...memory, result: { ...r, commented: true } })
+            }
+            onWritingChange={onWritingChange}
+          />
+        )}
+        <div className="w-full text-center">
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="btn btn-quiet btn-tight flex-1"
+              disabled={playback.playing}
+              onClick={() => void playAnswer(false)}
+            >
+              Play answer
+            </button>
+            <button
+              type="button"
+              className="btn btn-quiet btn-tight flex-1"
+              disabled={playback.playing}
+              onClick={() => void playAnswer(true)}
+            >
+              Play mine
+            </button>
+            <button
+              type="button"
+              className="btn btn-quiet btn-tight flex-1"
+              onClick={practise}
+            >
+              Practise it
+            </button>
+          </div>
+          <p className="muted text-xs mt-2">
             The melody was in {keyName(memory.melody)}.
           </p>
-        )}
-        {!loggedIn && <KeepGuestGame />}
-        {loggedIn && puzzle === props.today && (
-          <div className="w-full">
-            <CommentComposer
-              mode="memory"
-              line={resultLine({ ...r, number: props.number })}
-              commented={r.commented}
-              onPosted={() =>
-                setMemory({ ...memory, result: { ...r, commented: true } })
-              }
-              onOpenChange={onComposerOpen}
-            />
-          </div>
-        )}
-        {loggedIn && !props.joined && (
-          <JoinButton subreddit={props.subreddit} onJoined={props.onJoined} />
-        )}
-        {props.reminderOffer}
-        <NextUp {...props} />
+        </div>
       </div>
     );
   } else {
     body = (
       <Centered>
-        <p className="display text-2xl mb-1">This puzzle has ended</p>
+        <p className="display text-2xl mb-1">This one’s over</p>
         <p className="muted mb-4">
-          You didn’t play {puzzleName(props.number)}. You can still hear how it
-          went.
+          You didn’t play Memory in {puzzleName(props.number)}, but you can
+          still try it for practice.
         </p>
-        <button
-          type="button"
-          className="btn btn-primary mb-3"
-          disabled={playback.playing}
-          onClick={() => void playAnswer(false)}
-        >
-          Play answer
-        </button>
-        <NextUp {...props} />
+        <div className="flex gap-2 mb-5">
+          <button type="button" className="btn btn-quiet" onClick={practise}>
+            Practise it
+          </button>
+          <button
+            type="button"
+            className="btn btn-quiet"
+            disabled={playback.playing}
+            onClick={() => void playAnswer(false)}
+          >
+            Play answer
+          </button>
+        </div>
+        {props.endCard(false)}
       </Centered>
     );
   }
 
+  if (practising && melody)
+    return (
+      <PracticeMemory
+        melody={melody}
+        settings={settings}
+        openSettings={props.openSettings}
+        active={props.active}
+        onClose={() => setPractising(false)}
+      />
+    );
+
   return (
     <>
-      <div className="flex-1 overflow-y-auto px-4 pt-3 pb-4 flex flex-col items-center">
+      <div className="screen">
         <PuzzleHeader puzzle={puzzle} number={props.number} />
         <div className="w-full max-w-md flex-1 flex flex-col items-center justify-center">
           {body}
         </div>
         {error && (
-          <p
-            className="text-sm mt-3 text-center"
-            style={{ color: 'var(--red)' }}
-            role="alert"
-          >
+          <p className="error text-sm mt-3 text-center" role="alert">
             {error}
           </p>
         )}
       </div>
-      {!composing && (
+      {!writing && (
         <Keyboard
           lights={lights}
           labels={labels}
           speller={speller}
           guide={guide}
-          enabled={keyboardEnabled && !playback.playing && props.visible}
+          enabled={keyboardEnabled && !playback.playing && props.active}
           onPress={onPress}
         />
       )}
@@ -454,47 +502,3 @@ const Centered = ({ children }: { children: ReactNode }) => (
     {children}
   </div>
 );
-
-/** The aids for this player's settings. They only appear while the melody plays. */
-export const Aids = ({
-  melody,
-  settings,
-  playing,
-  active,
-  speller,
-}: {
-  melody: Melody;
-  settings: Settings;
-  playing: boolean;
-  active: number;
-  speller: ReturnType<typeof spellerFor>;
-}) => {
-  const visual = settings.sheet || settings.names;
-  return (
-    <div
-      className="w-full rounded-2xl flex flex-col items-center justify-center gap-3 px-3 py-3"
-      style={{ background: 'var(--ink-2)', minHeight: visual ? 120 : 64 }}
-    >
-      {playing && settings.sheet && (
-        <Staff melody={melody} speller={speller} active={active} />
-      )}
-      {playing && settings.names && (
-        <NoteNames melody={melody} speller={speller} active={active} />
-      )}
-      {!playing && visual && (
-        <p className="muted text-sm">
-          The notes show here while the melody plays.
-        </p>
-      )}
-      {!visual && (
-        <p className="muted text-sm text-center">
-          {settings.highlights
-            ? 'Watch the keys light up as the melody plays.'
-            : playing
-              ? 'Ears only for this one.'
-              : 'Ear only. No aids, double points.'}
-        </p>
-      )}
-    </div>
-  );
-};

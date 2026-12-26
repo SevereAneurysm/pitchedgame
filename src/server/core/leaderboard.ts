@@ -1,6 +1,6 @@
 // Reading a leaderboard: the top players, and where one player is if they're further down.
 
-import { readRankScore } from '../../shared/ranking.ts';
+import { readRankScore, TOP_PLAYERS as TOP } from '../../shared/ranking.ts';
 import type { Kv } from './kv.ts';
 
 export type BoardRow = {
@@ -9,8 +9,6 @@ export type BoardRow = {
   score: number;
   seconds: number | null;
 };
-
-export const TOP = 10;
 
 export const readBoard = async (
   kv: Kv,

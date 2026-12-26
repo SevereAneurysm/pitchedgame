@@ -1,23 +1,24 @@
 # Pitched terms of use
 
-Last updated: 25 December 2026
+Last updated: 27 December 2026
 
 By playing Pitched you agree to these terms. If you don't agree, please don't play.
 
 ## The basics
 
-- Pitched is a free game made by an independent developer (SevereAneurysm on GitHub), called "we" here. It is not made or endorsed by Reddit.
-- You need a Reddit account to play, so Reddit's own rules still apply: https://www.reddit.com/policies/user-agreement
+- Pitched is a free game made by an independent developer (SevereAneurysm on GitHub), called "we" here. Reddit didn't make it and doesn't endorse it.
+- You can play without logging in. To keep your scores, share them or join a leaderboard, you need a Reddit account.
+- Pitched runs on Reddit, so Reddit's own rules still apply: https://www.reddit.com/policies/user-agreement
 - Pitched is not for anyone under 13, or under the minimum age for Reddit in your country.
 
 ## Playing fair
 
-- Don't use bots or scripts to play, take advantage of bugs, or disrupt the game for others.
+- Don't use bots or scripts to play, take advantage of bugs, or spoil the game for others.
 - We may remove scores that break these rules.
 
 ## Your comments
 
-Sharing a result posts a comment from your Reddit account, and only when you press the button. You're responsible for the words you add, and the subreddit's rules apply to them.
+Sharing a score posts a comment from your Reddit account, and only when you tap the button. You're responsible for any message you add, and the subreddit's rules apply to it.
 
 ## Changes to the game
 
@@ -36,4 +37,4 @@ We may change, pause or stop Pitched at any time. Scores, streaks and leaderboar
 
 ## Changes and contact
 
-If these terms change, we'll update them here and change the date at the top. For any question, message the moderators of r/PitchedGame.
+If these terms change, we'll update them here and change the date at the top. If you have a question, message the moderators of r/PitchedGame.

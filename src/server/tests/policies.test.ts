@@ -53,9 +53,7 @@ void test('the privacy policy gives the real storage times', () => {
   );
   assert.ok(policy.includes(`Unfinished puzzles: ${ATTEMPT_TTL / DAY} days`));
   assert.ok(
-    policy.includes(
-      `Puzzles played without logging in: ${ATTEMPT_TTL / DAY} days`
-    )
+    policy.includes(`without logging in: ${ATTEMPT_TTL / DAY} days at most`)
   );
 });
 

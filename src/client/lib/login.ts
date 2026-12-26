@@ -1,7 +1,7 @@
 import { showLoginPrompt } from '@devvit/web/client';
 
-/** Opens Reddit's log-in or sign-up. Reddit reloads the game afterwards. */
-export const logIn = () => {
+/** Opens Reddit's log-in or sign-up. The game catches up once they're back (see App.tsx). */
+export const logIn = (): void => {
   try {
     showLoginPrompt();
   } catch {
