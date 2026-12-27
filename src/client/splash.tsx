@@ -91,7 +91,7 @@ export const Splash = () => {
     requestExpandedMode(event.nativeEvent, 'game');
 
   let status: ReactNode =
-    'Play back a melody from memory, then tune a mystery instrument by ear.';
+    'Play back a melody from memory, or tune an instrument by ear.';
   let action = 'Play';
   let onAction: (event: MouseEvent) => void = open;
 
