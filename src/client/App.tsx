@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   InitResponse,
   MemoryState,
+  Mode,
   TuningState,
   UserStats,
 } from '../shared/api';
 import type { Settings } from '../shared/game';
 import { DEFAULT_TUNING_SETTINGS, type TuningSettings } from '../shared/tuning';
 import { AboutSheet, ReportButton, type AboutPage } from './components/About';
-import { HowToPlay } from './components/HowToPlay';
+import { HowToPlay, type HelpAction } from './components/HowToPlay';
 import { SettingsPanel } from './components/SettingsPanel';
 import { EndCard } from './components/EndCard';
 import { ReminderBell } from './components/ReminderButton';
@@ -61,7 +62,7 @@ const keepPlaying = <T extends MemoryState | TuningState>(
 ): T => (underWay(mine) && theirs.status !== 'done' ? mine : theirs);
 
 /** Open on whichever daily game is still to play. */
-const firstTab = (memory: MemoryState, tuning: TuningState): Tab =>
+const firstTab = (memory: MemoryState, tuning: TuningState): Mode =>
   tuning.status === 'playing' ||
   (memory.status === 'done' && tuning.status === 'new')
     ? 'tuning'
@@ -78,6 +79,10 @@ const otherLabel = (
       ? `Finish ${name}`
       : null;
 
+/** The button at the bottom of the help. Only an unfinished game is worth going to. */
+const helpAction = (state: MemoryState | TuningState): HelpAction =>
+  state.status === 'new' ? 'play' : underWay(state) ? 'continue' : 'close';
+
 export const App = () => {
   const [init, setInit] = useState<InitResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -92,6 +97,8 @@ export const App = () => {
   const [panel, setPanel] = useState<'settings' | 'help' | AboutPage | null>(
     null
   );
+  /** The game the help is showing. */
+  const [helpMode, setHelpMode] = useState<Mode>('memory');
   const [zenActive, setZenActive] = useState(false);
   const [joined, setJoined] = useState(false);
   const [reminderOn, setReminderOn] = useState(false);
@@ -138,7 +145,9 @@ export const App = () => {
       update(data, true);
       setSettings(data.settings);
       setTuningSettings(data.tuningSettings);
-      setTab(firstTab(data.memory, data.tuning));
+      const first = firstTab(data.memory, data.tuning);
+      setTab(first);
+      setHelpMode(first);
       if (data.stats.played === 0 && !seenHelp()) setPanel('help');
     },
     [update]
@@ -263,6 +272,11 @@ export const App = () => {
     }
   };
 
+  const closeHelp = () => {
+    markHelpSeen();
+    setPanel(null);
+  };
+
   const openOther = (label: string | null, to: Tab) =>
     label === null ? null : { label, onOpen: () => setTab(to) };
 
@@ -316,7 +330,10 @@ export const App = () => {
             type="button"
             className="icon-btn"
             aria-label="How to play"
-            onClick={() => setPanel('help')}
+            onClick={() => {
+              setHelpMode(tab === 'tuning' ? 'tuning' : 'memory');
+              setPanel('help');
+            }}
           >
             <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
               <circle
@@ -442,10 +459,17 @@ export const App = () => {
       )}
       {panel === 'help' && (
         <HowToPlay
-          onClose={() => {
-            markHelpSeen();
-            setPanel(null);
+          mode={helpMode}
+          onMode={setHelpMode}
+          actions={{
+            memory: helpAction(memory),
+            tuning: helpAction(tuning),
           }}
+          onPlay={(mode) => {
+            closeHelp();
+            setTab(mode);
+          }}
+          onClose={closeHelp}
           onOpenAbout={setPanel}
         />
       )}

@@ -13,6 +13,15 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { noteName, type TuningMark } from '../../shared/pitch';
 import type { InstrumentId, TuningPuzzle } from '../../shared/tuning';
+import {
+  CHROME,
+  HEAD,
+  type HeadKind,
+  type Peg,
+  type Side,
+  type Tone,
+} from '../lib/pegHeads';
+import { PegHead } from './PegHead';
 
 export const VIEW_W = 360;
 export const VIEW_H = 460;
@@ -20,18 +29,7 @@ const NUT = 300;
 /** Degrees of peg turn per pixel dragged. */
 const DEG_PER_PX = 1.2;
 
-type Tone = { base: string; hi: string; lo: string };
-type Side = 'left' | 'right';
-type HeadKind =
-  'friction' | 'brass-key' | 'ivory-button' | 'chrome-button' | 'bass-key';
 type Layout = 'pegbox' | 'three-a-side' | 'in-line';
-
-type Peg = {
-  side: Side;
-  /** Where the peg or key leaves the instrument. */
-  x: number;
-  y: number;
-};
 
 type Spec = {
   layout: Layout;
@@ -197,140 +195,6 @@ const specFor = (id: InstrumentId, strings: number): Spec => {
     head: id === 'double-bass' ? 'brass-key' : 'friction',
     ...PEG_WOOD[id],
   };
-};
-
-// ---------- Pegs and keys ----------
-
-const HEAD: Record<HeadKind, { length: number; height: number; tone: Tone }> = {
-  friction: {
-    length: 70,
-    height: 38,
-    tone: { base: '#241E1C', hi: '#55483F', lo: '#100C0B' },
-  },
-  'brass-key': {
-    length: 58,
-    height: 36,
-    tone: { base: '#CFA24A', hi: '#F2D893', lo: '#93702A' },
-  },
-  'ivory-button': {
-    length: 50,
-    height: 30,
-    tone: { base: '#ECE2CA', hi: '#FFF9EA', lo: '#AF9F7F' },
-  },
-  'chrome-button': {
-    length: 48,
-    height: 30,
-    tone: { base: '#CDD3DA', hi: '#F7F9FB', lo: '#7F8996' },
-  },
-  'bass-key': {
-    length: 64,
-    height: 46,
-    tone: { base: '#C9CFD6', hi: '#F5F7F9', lo: '#7C8693' },
-  },
-};
-
-const CHROME: Tone = { base: '#C9D0D8', hi: '#F3F5F8', lo: '#7F8996' };
-
-/**
- * One peg head or tuning key, sticking out from `peg.x` on its side.
- * It turns about an axis across the picture, so we see it roll: it narrows as it turns
- * edge-on, and its highlight slides across it.
- */
-const PegHead = ({
-  peg,
-  kind,
-  degrees,
-  active,
-  tone,
-  pip,
-}: {
-  peg: Peg;
-  kind: HeadKind;
-  degrees: number;
-  active: boolean;
-  tone: Tone;
-  pip: string;
-}) => {
-  const h = { ...HEAD[kind], tone };
-  const dir = peg.side === 'left' ? -1 : 1;
-  const theta = (degrees * Math.PI) / 180;
-  const height = h.height * (0.3 + 0.7 * Math.abs(Math.cos(theta)));
-  const shine = (height / 2 - 4) * Math.sin(theta);
-  const y = peg.y;
-  // x positions measured outward from where the peg leaves the instrument.
-  const out = (d: number) => peg.x + dir * d;
-  const span = (from: number, to: number) => {
-    const a = out(from);
-    const b = out(to);
-    return { x: Math.min(a, b), width: Math.abs(b - a) };
-  };
-
-  const shaftLen = kind === 'friction' ? 10 : 12;
-  const shaftTone =
-    kind === 'friction' ? h.tone : kind === 'brass-key' ? h.tone : CHROME;
-  const shaft = span(0, shaftLen);
-  const body = span(shaftLen, h.length);
-  const radius =
-    kind === 'friction'
-      ? height / 2
-      : Math.min(height / 2, kind === 'bass-key' ? 14 : 9);
-
-  return (
-    <g>
-      {active && (
-        <rect
-          x={body.x - 6}
-          y={y - h.height / 2 - 6}
-          width={body.width + 12}
-          height={h.height + 12}
-          rx={8}
-          fill="rgba(255,255,255,0.18)"
-        />
-      )}
-      <rect
-        x={shaft.x}
-        y={y - (kind === 'friction' ? 9 : 4)}
-        width={shaft.width}
-        height={kind === 'friction' ? 18 : 8}
-        rx={kind === 'friction' ? 3 : 1}
-        fill={shaftTone.base}
-      />
-      <rect
-        x={shaft.x}
-        y={y - (kind === 'friction' ? 9 : 4)}
-        width={shaft.width}
-        height={2}
-        fill={shaftTone.hi}
-      />
-      <rect
-        x={body.x}
-        y={y - height / 2}
-        width={body.width}
-        height={height}
-        rx={radius}
-        fill={h.tone.base}
-      />
-      <rect
-        x={body.x + 4}
-        y={y + shine - 1.5}
-        width={Math.max(0, body.width - 8)}
-        height={3}
-        rx={1.5}
-        fill={h.tone.hi}
-        opacity={0.35 + 0.65 * Math.abs(Math.cos(theta))}
-      />
-      <rect
-        x={body.x + 4}
-        y={y + height / 2 - 3}
-        width={Math.max(0, body.width - 8)}
-        height={1.5}
-        fill={h.tone.lo}
-      />
-      {kind === 'friction' && (
-        <circle cx={out(h.length + 5)} cy={y} r={6} fill={pip} />
-      )}
-    </g>
-  );
 };
 
 // ---------- Headstocks ----------
@@ -526,8 +390,14 @@ export const Instrument = ({
   };
   const pegKey = (i: number) => (e: KeyboardEvent<SVGGElement>) => {
     const step = e.shiftKey ? 12 : 1.5;
-    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') onTurn?.(i, step);
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') onTurn?.(i, -step);
+    // Turning plucks the string, like grabbing the peg does. Holding the key down plucks it once,
+    // then the note slides.
+    const turn = (by: number) => {
+      onTurn?.(i, by);
+      if (!e.repeat) onGrab?.(i);
+    };
+    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') turn(step);
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') turn(-step);
     else if (e.key === 'Enter' || e.key === ' ') onPluck?.(i);
     else return;
     e.preventDefault();

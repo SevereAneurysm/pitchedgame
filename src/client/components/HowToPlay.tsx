@@ -1,108 +1,139 @@
+import type { Mode } from '../../shared/api';
+import { MARK_EMOJI } from '../../shared/game';
+import { TUNING_MARK_EMOJI } from '../../shared/pitch';
+import { useMedia } from '../hooks/useClock';
 import { AboutLinks, type AboutPage } from './About';
 import { Sheet } from './bits';
+import { Demo } from './Demo';
+
+/** What the button does: start the game, go back to it, or just close when it's over. */
+export type HelpAction = 'play' | 'continue' | 'close';
 
 type HowToPlayProps = {
+  mode: Mode;
+  onMode: (mode: Mode) => void;
+  actions: Record<Mode, HelpAction>;
+  onPlay: (mode: Mode) => void;
   onClose: () => void;
   onOpenAbout: (page: AboutPage) => void;
 };
 
-export const HowToPlay = ({ onClose, onOpenAbout }: HowToPlayProps) => (
-  <Sheet title="How to play" onClose={onClose}>
-    <div className="flex flex-col gap-3 text-[0.95rem] leading-relaxed">
-      <p>Finish either one of two games to keep your streak.</p>
+const GAMES: { mode: Mode; name: string }[] = [
+  { mode: 'memory', name: 'Memory' },
+  { mode: 'tuning', name: 'Tuning' },
+];
 
-      <h3 className="display text-xl mt-1">Memory</h3>
-      <p>
-        Listen to a new 8 note melody up to three times. Play it back on the
-        keyboard from memory as best you can!
-      </p>
-      <div className="flex flex-col gap-1.5">
-        <p>
-          <Square color="var(--green)" /> The right key.
-        </p>
-        <p>
-          <Square color="var(--yellow)" /> Close: one or two keys away, or the
-          right note in another octave.
-        </p>
-        <p>
-          <Square color="var(--red)" /> Wrong.
-        </p>
+/** The same emoji as in the comments, so this explains those too. */
+const MARKS: Record<Mode, { emoji: string; meaning: string }[]> = {
+  memory: [
+    { emoji: MARK_EMOJI.green, meaning: 'Right key' },
+    { emoji: MARK_EMOJI.yellow, meaning: 'Close, or wrong octave' },
+    { emoji: MARK_EMOJI.red, meaning: 'Wrong' },
+  ],
+  tuning: [
+    { emoji: TUNING_MARK_EMOJI.bullseye, meaning: 'Spot on' },
+    { emoji: TUNING_MARK_EMOJI.green, meaning: 'Very close' },
+    { emoji: TUNING_MARK_EMOJI.yellow, meaning: 'A bit off' },
+    { emoji: TUNING_MARK_EMOJI.red, meaning: 'Way off' },
+  ],
+};
+
+export const HowToPlay = ({
+  mode,
+  onMode,
+  actions,
+  onPlay,
+  onClose,
+  onOpenAbout,
+}: HowToPlayProps) => {
+  const action = actions[mode];
+  return (
+    <Sheet title="How to play" onClose={onClose}>
+      <div className="tabs help-tabs" role="tablist" aria-label="Which game">
+        {GAMES.map((game) => (
+          <button
+            key={game.mode}
+            type="button"
+            role="tab"
+            className="tab"
+            aria-selected={game.mode === mode}
+            onClick={() => onMode(game.mode)}
+          >
+            {game.name}
+          </button>
+        ))}
       </div>
-      <p>
-        A perfect run is worth 1,000 points without multipliers. Each mistake
-        costs more than the one before, so don’t fret if you miss only a couple!
-      </p>
-      <p>
-        <strong>Difficulty.</strong> In Settings you can switch off the aids,
-        which will raise your multiplier up to 2.0x. With all three off, the
-        first note is marked for you (the guide note) unless you turn that off
-        too.
-      </p>
-      <p>
-        <strong>Zen mode</strong> is endless practice. Each short phrase plays
-        once, then you get one bar of silence before you play it back.
-      </p>
-
-      <h3 className="display text-xl mt-1">Tuning</h3>
-      <p>
-        Tune a random instrument by ear. Drag a peg up or down to turn it, tap a
-        string to pluck it, and tap a note below to hear what it should be.
-      </p>
-      <div className="flex flex-col gap-1.5">
-        <p>
-          <Square color="var(--green)" centre /> Spot on: within 3 cents.
-        </p>
-        <p>
-          <Square color="var(--green)" /> Within 10 cents.
-        </p>
-        <p>
-          <Square color="var(--yellow)" /> Within 25 cents.
-        </p>
-        <p>
-          <Square color="var(--red)" /> Further off.
-        </p>
+      {/* Both sit in the same place, so the sheet stays the same height when you switch. */}
+      <div className="help-pages">
+        {GAMES.map((game) => {
+          const on = game.mode === mode;
+          return (
+            <div
+              key={game.mode}
+              role="tabpanel"
+              aria-label={game.name}
+              className="help-page"
+              data-on={on}
+            >
+              {/* A new key starts it again from the first step. */}
+              <Demo key={String(on)} mode={game.mode} running={on} />
+              <ul className="help-marks">
+                {MARKS[game.mode].map(({ emoji, meaning }) => (
+                  <li key={meaning}>
+                    <span className="help-emoji" aria-hidden="true">
+                      {emoji}
+                    </span>
+                    {meaning}
+                  </li>
+                ))}
+              </ul>
+              {game.mode === 'memory' ? <MemoryNotes /> : <TuningNotes />}
+            </div>
+          );
+        })}
       </div>
-      <p className="muted text-sm">
-        A cent is a hundredth of the step between two neighbouring piano keys.
-      </p>
-      <p>
-        Your score is based on both accuracy and speed. Hard mode only gives you
-        a note to match for the lowest string, and doubles your points.
-      </p>
-
-      <h3 className="display text-xl mt-1">Both games</h3>
-      <p>
-        You get one go at each. If two players tie, the faster one ranks higher.
-        Once you’ve finished, you can practise it as many times as you like.
-      </p>
-
-      <p className="muted text-sm">
-        On a computer you can also use your keyboard. In Memory, use A S D F G H
-        J K L and W E T Y U O P for the white and black keys respectively. In
-        Tuning, press Tab to select a peg and the arrow keys to turn it.
-      </p>
+      <div className="help-action">
+        <button
+          type="button"
+          className="btn btn-primary w-full"
+          onClick={() => (action === 'close' ? onClose() : onPlay(mode))}
+        >
+          {action === 'play'
+            ? `Play ${mode === 'memory' ? 'Memory' : 'Tuning'}`
+            : action === 'continue'
+              ? 'Keep playing'
+              : 'Got it'}
+        </button>
+      </div>
       <AboutLinks onOpen={onOpenAbout} />
-    </div>
-  </Sheet>
+    </Sheet>
+  );
+};
+
+const MemoryNotes = () => (
+  <div className="help-notes">
+    <p>
+      Turn off the aids for up to <strong className="lamp">2x</strong> points.
+    </p>
+    <p>One go a day. Finish either to keep your streak.</p>
+    <p className="muted">Want more? Zen mode is endless practice.</p>
+  </div>
 );
 
-const Square = ({
-  color,
-  centre = false,
-}: {
-  color: string;
-  centre?: boolean;
-}) => (
-  <span
-    aria-hidden="true"
-    className="inline-block align-[-2px] mr-1.5"
-    style={{
-      width: 14,
-      height: 14,
-      borderRadius: 3,
-      background: centre
-        ? `radial-gradient(circle, var(--ivory) 0 30%, ${color} calc(30% + 0.5px))`
-        : color,
-    }}
-  />
-);
+const TuningNotes = () => {
+  const hasKeys = useMedia('(hover: hover) and (pointer: fine)');
+  return (
+    <div className="help-notes">
+      <p>
+        Be accurate, then quick! Hard mode is{' '}
+        <strong className="lamp">2x</strong> points.
+      </p>
+      <p>One go a day. Finish either to keep your streak.</p>
+      <p className="muted">
+        {hasKeys
+          ? 'No mouse? Press Tab to pick a peg and the arrow keys to turn it.'
+          : 'You’ll see your marks once you lock it in.'}
+      </p>
+    </div>
+  );
+};

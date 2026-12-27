@@ -27,7 +27,7 @@ You are writing a Devvit web application that will be executed on Reddit.com.
   - Entrypoints:
     - `game.html`: The main React entry point (Expanded View).
     - `splash.html`: The initial React entry point (Inline View). This will be shown in the reddit.com feed. Please keep it fast and keep heavy dependencies inside of `game.html`
-- `/src/shared`: **Shared Code**. Code to share between the client and server: Memory and Zen's rules (`game.ts`), melodies (`melody.ts`), Tuning's rules (`tuning.ts`) and pitch maths (`pitch.ts`), puzzle dates (`daily.ts`), streaks (`streak.ts`), leaderboard order (`ranking.ts`), what a finished game suggests next (`nextStep.ts`), when to send reminders (`reminders.ts`). Keep it pure (no Devvit or browser imports).
+- `/src/shared`: **Shared Code**. Code to share between the client and server: Memory and Zen's rules (`game.ts`), melodies (`melody.ts`), Tuning's rules (`tuning.ts`) and pitch maths (`pitch.ts`), puzzle dates (`daily.ts`), streaks (`streak.ts`), leaderboard order (`ranking.ts`), what a finished game suggests next (`nextStep.ts`), when to send reminders (`reminders.ts`), the timing of the animations in the help and the feed (`demo.ts`). Keep it pure (no Devvit or browser imports).
 
 ## The two daily games
 
@@ -39,6 +39,7 @@ You are writing a Devvit web application that will be executed on Reddit.com.
 - Practice (`PracticeMemory`, `PracticeTuning`) runs in the browser and never calls the server.
 - Tuning measures error in cents, never Hz, so every string is equally fair. The server keeps its clock.
 - `components/Instrument.tsx` draws the instruments as hand-written SVG. Keep them flat: one colour, one highlight and one shadow per part.
+- The animations (`Demo.tsx` in the help, `FeedShow.tsx` in the feed) never show a real puzzle or name a real instrument. Each frame comes from `shared/demo.ts`, and people with animations turned off get still pictures.
 
 ## Wording
 
