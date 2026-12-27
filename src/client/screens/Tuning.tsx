@@ -23,9 +23,9 @@ import {
   shiftCents,
   type TuningMark,
 } from '../../shared/pitch';
-import { withRetry } from '../../shared/retry';
 import {
   fullSpeedSeconds,
+  gradeTuning,
   HARD_MULTIPLIER,
   hasReference,
   INSTRUMENTS,
@@ -33,22 +33,22 @@ import {
   pegCents,
   TUNING_MAX_POINTS,
   tuningResultLine,
+  type TuningGrade,
   type TuningPuzzle,
   type TuningSettings,
   type TuningString,
 } from '../../shared/tuning';
 import {
-  LogInToPlay,
+  PracticeHeader,
   PuzzleHeader,
   Slots,
   SoundReminder,
+  StandingLine,
   Stat,
 } from '../components/bits';
-import { CommentComposer } from '../components/CommentComposer';
 import { ClosedCase, Instrument } from '../components/Instrument';
-import { JoinButton } from '../components/JoinButton';
-import { NextUp } from '../components/NextUp';
-import { errorText, isRetryable, request } from '../lib/api';
+import { ShareCard } from '../components/ShareCard';
+import { ApiError, errorText, request, requestSafely } from '../lib/api';
 import { clearPegs, loadPegs, pegsKey, savePegs } from '../lib/pegs';
 import {
   pluck,
@@ -61,19 +61,18 @@ type TuningProps = {
   puzzle: number;
   /** "Pitched #number", or null before launch (a preview). */
   number: number | null;
-  today: number;
-  todayUrl: string | null;
   loggedIn: boolean;
-  subreddit: string;
-  joined: boolean;
-  onJoined: () => void;
   tuning: TuningState;
   setTuning: (tuning: TuningState) => void;
   settings: TuningSettings;
   setSettings: (settings: TuningSettings) => void;
   setStats: (stats: UserStats) => void;
-  other: { label: string; onOpen: () => void } | null;
-  goZen: () => void;
+  /** Whether a finished game can be shared: logged in, and not an old puzzle. */
+  canShare: boolean;
+  /** What to do next, at the bottom of a finished or missed puzzle. */
+  endCard: (finished: boolean) => ReactNode;
+  /** The server says this puzzle has moved on (midnight passed): load it again. */
+  onStale: () => void;
 };
 
 const styleFor = (day: TuningPuzzle): PluckStyle =>
@@ -92,18 +91,21 @@ export const Tuning = (props: TuningProps) => {
   const { puzzle, number, tuning, setTuning, settings, setSettings } = props;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [practising, setPractising] = useState(false);
 
   const start = async () => {
     setBusy(true);
     setError(null);
     try {
-      await unlockStrings();
-      const res = await request<TuningResponse>('/api/tuning/start', {
+      // Not awaited: the clock is about to start, and strings wake the sound again when plucked.
+      void unlockStrings().catch(() => undefined);
+      const res = await requestSafely<TuningResponse>('/api/tuning/start', {
         settings,
       });
       setTuning(res.tuning);
     } catch (e) {
       setError(errorText(e));
+      if (e instanceof ApiError && e.status === 400) props.onStale();
     } finally {
       setBusy(false);
     }
@@ -112,6 +114,7 @@ export const Tuning = (props: TuningProps) => {
   const toggleHard = () => {
     const next = { hard: !settings.hard };
     setSettings(next);
+    if (!props.loggedIn) return;
     request<TuningSettingsResponse>('/api/tuning/settings', {
       settings: next,
     }).catch(() => undefined);
@@ -121,48 +124,44 @@ export const Tuning = (props: TuningProps) => {
   const submit = async (cents: number[]): Promise<boolean> => {
     setError(null);
     try {
-      // The server hands back the first result on a repeat submit, so retrying is safe.
-      const res = await withRetry(
-        () => request<TuningSubmitResponse>('/api/tuning/submit', { cents }),
-        isRetryable
+      // Sending it twice is safe: the server hands back the first result.
+      const res = await requestSafely<TuningSubmitResponse>(
+        '/api/tuning/submit',
+        { cents }
       );
       props.setStats(res.stats);
       setTuning(res.tuning);
       return true;
     } catch (e) {
       setError(errorText(e));
+      if (e instanceof ApiError && e.status === 400) props.onStale();
       return false;
     }
   };
 
   let body: ReactNode;
 
-  if (!props.loggedIn) {
-    body = <LogInToPlay />;
-  } else if (tuning.status === 'new') {
+  if (tuning.status === 'new') {
     body = (
       <>
         <Stage>
           <ClosedCase tag={number === null ? '?' : `#${number}`} />
         </Stage>
         <p className="text-lg text-center">
-          Tune the day’s mystery instrument by ear.
+          There’s a mystery instrument in here, and it’s badly out of tune.
         </p>
         <p className="muted text-center text-balance">
-          It’s a {instrumentList()}, and every string is out of tune. Turn the
-          pegs until each one matches its note. You score for accuracy and
-          speed.
+          It could be a {instrumentList()}. Turn the pegs until every string
+          sounds right. Be accurate first, then quick!
         </p>
         <div className="toggle-row w-full">
           <div>
             <p className="font-semibold">
               Hard mode{' '}
-              <span style={{ color: 'var(--lamp)' }}>
-                {HARD_MULTIPLIER.toFixed(1)}x
-              </span>
+              <span className="lamp">{HARD_MULTIPLIER.toFixed(1)}x</span>
             </p>
             <p className="muted text-sm">
-              Only the lowest string has a note to match. Tune the rest to it.
+              You only get a note for the lowest string. Tune the rest from it.
             </p>
           </div>
           <button
@@ -185,7 +184,8 @@ export const Tuning = (props: TuningProps) => {
             Open the case
           </button>
           <p className="muted text-xs mt-3 text-balance">
-            The clock starts when you open it. Headphones help with low strings.
+            The clock starts as soon as you open it. Headphones help with the
+            low strings.
           </p>
         </div>
       </>
@@ -205,19 +205,18 @@ export const Tuning = (props: TuningProps) => {
   } else if (tuning.status === 'done') {
     const r = tuning.result;
     const g = r.grade;
-    const { strings } = tuning.puzzle;
     body = (
       <>
-        <Stage>
+        <Stage small>
           <ResultInstrument
             day={tuning.puzzle}
             cents={g.cents}
             marks={g.marks}
           />
         </Stage>
-        <p className="muted text-sm text-center">
+        <p className="muted text-sm text-center text-balance">
           {r.tuning}
-          {r.settings.hard ? ', hard mode' : ''}. Tap a string to hear where you
+          {r.settings.hard ? ', hard mode' : ''}. Tap a string to hear how you
           left it.
         </p>
         <Slots count={g.marks.length} marks={g.marks} large />
@@ -226,50 +225,34 @@ export const Tuning = (props: TuningProps) => {
             {formatPoints(g.points)}
           </div>
           <div className="muted text-sm mt-1">
-            points out of {formatPoints(TUNING_MAX_POINTS)}
+            out of {formatPoints(TUNING_MAX_POINTS)} points
           </div>
-          {tuning.percentile !== 0 && (
-            <p className="text-sm mt-2">
-              {tuning.percentile === null
-                ? 'You’re one of the first to finish it.'
-                : `Better than ${formatPercent(tuning.percentile)} of players so far.`}
-            </p>
-          )}
+          <StandingLine standing={tuning.standing} />
         </div>
         <div className="stat-grid w-full">
           <Stat value={formatPercent(g.accuracy)} label="Accuracy" />
-          <Stat value={formatClock(g.seconds)} label="Time" />
           <Stat value={`${g.speed.toFixed(2)}x`} label="Speed" />
+          <Stat value={formatClock(g.seconds)} label="Time" />
         </div>
-        <ul className="w-full text-sm" aria-label="How each string ended up">
-          {strings
-            .map((s, i) => ({ target: s.target, cents: g.cents[i] ?? 0 }))
-            .reverse()
-            .map(({ target, cents }, i) => (
-              <li key={i} className="string-row">
-                <span className="font-semibold">
-                  {noteName(target, tuning.puzzle.tuning.flats)}
-                </span>
-                <span className="muted">{describeCents(cents)}</span>
-              </li>
-            ))}
-        </ul>
-        {puzzle === props.today && (
-          <div className="w-full">
-            <CommentComposer
-              mode="tuning"
-              line={tuningResultLine({ ...r, number })}
-              commented={r.commented}
-              onPosted={() =>
-                setTuning({ ...tuning, result: { ...r, commented: true } })
-              }
-            />
-          </div>
+        {props.endCard(true)}
+        {props.canShare && (
+          <ShareCard
+            mode="tuning"
+            line={tuningResultLine({ ...r, number })}
+            commented={r.commented}
+            onPosted={() =>
+              setTuning({ ...tuning, result: { ...r, commented: true } })
+            }
+          />
         )}
-        {!props.joined && (
-          <JoinButton subreddit={props.subreddit} onJoined={props.onJoined} />
-        )}
-        <NextUp {...props} />
+        <StringList day={tuning.puzzle} cents={g.cents} />
+        <button
+          type="button"
+          className="btn btn-quiet w-full"
+          onClick={() => setPractising(true)}
+        >
+          Practise it
+        </button>
       </>
     );
   } else {
@@ -280,23 +263,36 @@ export const Tuning = (props: TuningProps) => {
           <ResultInstrument day={day} cents={day.strings.map(() => 0)} />
         </Stage>
         <div className="text-center">
-          <p className="display text-2xl mb-1">This puzzle has ended</p>
+          <p className="display text-2xl mb-1">This one’s over</p>
           <p className="muted">
             {puzzleName(number)} had {withArticle(day.instrument.name)}. Tap a
-            string to hear it in tune.
+            string to hear it in tune, or try tuning it for practice.
           </p>
         </div>
-        <NextUp {...props} />
+        <button
+          type="button"
+          className="btn btn-quiet"
+          onClick={() => setPractising(true)}
+        >
+          Practise it
+        </button>
+        {props.endCard(false)}
       </>
     );
   }
 
+  if (practising && (tuning.status === 'done' || tuning.status === 'missed'))
+    return (
+      <PracticeTuning
+        day={tuning.puzzle}
+        settings={tuning.status === 'done' ? tuning.result.settings : settings}
+        onClose={() => setPractising(false)}
+      />
+    );
+
   return (
     // The key starts each screen at the top, so the clock is in view once the case opens.
-    <div
-      key={tuning.status}
-      className="flex-1 overflow-y-auto px-4 pt-3 pb-5 flex flex-col items-center"
-    >
+    <div key={tuning.status} className="screen">
       {tuning.status !== 'playing' && (
         <PuzzleHeader puzzle={puzzle} number={number} />
       )}
@@ -304,11 +300,7 @@ export const Tuning = (props: TuningProps) => {
         {body}
       </div>
       {error && (
-        <p
-          className="text-sm mt-3 text-center"
-          style={{ color: 'var(--red)' }}
-          role="alert"
-        >
+        <p className="error text-sm mt-3 text-center" role="alert">
           {error}
         </p>
       )}
@@ -316,9 +308,96 @@ export const Tuning = (props: TuningProps) => {
   );
 };
 
+/** How far off each string ended up, highest string first. */
+const StringList = ({ day, cents }: { day: TuningPuzzle; cents: number[] }) => (
+  <ul className="w-full text-sm" aria-label="How each string ended up">
+    {day.strings
+      .map((s, i) => ({ target: s.target, off: cents[i] ?? 0 }))
+      .reverse()
+      .map(({ target, off }, i) => (
+        <li key={i} className="string-row">
+          <span className="font-semibold">
+            {noteName(target, day.tuning.flats)}
+          </span>
+          <span className="muted">{describeCents(off)}</span>
+        </li>
+      ))}
+  </ul>
+);
+
+/**
+ * The day's instrument again, as often as you like. It's all worked out here in the browser and
+ * never sent, so it can't touch a score, streak or leaderboard.
+ */
+const PracticeTuning = ({
+  day,
+  settings,
+  onClose,
+}: {
+  day: TuningPuzzle;
+  settings: TuningSettings;
+  onClose: () => void;
+}) => {
+  const [round, setRound] = useState(0);
+  const [grade, setGrade] = useState<TuningGrade | null>(null);
+  return (
+    <div key={grade ? 'marked' : round} className="screen">
+      <PracticeHeader onClose={onClose} />
+      <div className="w-full max-w-md flex-1 flex flex-col items-center gap-4">
+        {grade ? (
+          <>
+            <Stage small>
+              <ResultInstrument
+                day={day}
+                cents={grade.cents}
+                marks={grade.marks}
+              />
+            </Stage>
+            <Slots count={grade.marks.length} marks={grade.marks} large />
+            <p className="text-lg text-center">
+              {formatPercent(grade.accuracy)} accuracy in{' '}
+              {formatClock(grade.seconds)}
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary w-full"
+              onClick={() => {
+                setGrade(null);
+                setRound(round + 1);
+              }}
+            >
+              Try again
+            </button>
+            <StringList day={day} cents={grade.cents} />
+          </>
+        ) : (
+          <Playing
+            day={day}
+            settings={settings}
+            elapsedMs={0}
+            onSubmit={async (cents, seconds) => {
+              setGrade(gradeTuning(cents, seconds, settings));
+              return true;
+            }}
+          />
+        )}
+      </div>
+    </div>
+  );
+};
+
 /** The lamp-lit wall behind the instrument. */
-const Stage = ({ children }: { children: ReactNode }) => (
-  <div className="stage">{children}</div>
+const Stage = ({
+  small = false,
+  children,
+}: {
+  /** Leaves room for the score under it. */
+  small?: boolean;
+  children: ReactNode;
+}) => (
+  <div className="stage" data-small={small}>
+    {children}
+  </div>
 );
 
 // ---------- A finished instrument: tap a string to hear where you left it ----------
@@ -355,6 +434,8 @@ const ResultInstrument = ({
 
 // ---------- Tuning the strings ----------
 
+const secondsSince = (at: number): number => (Date.now() - at) / 1000;
+
 /** How far a peg can turn before its string hits the end of its range. */
 const degreeLimits = (s: TuningString): [number, number] => {
   const a = (-MAX_PEG_CENTS - s.startCents) / s.centsPerDegree;
@@ -366,8 +447,9 @@ type PlayingProps = {
   day: TuningPuzzle;
   settings: TuningSettings;
   elapsedMs: number;
-  storageKey: string;
-  onSubmit: (cents: number[]) => Promise<boolean>;
+  /** Where to keep the pegs, so reopening the post doesn't lose them. None for practice. */
+  storageKey?: string;
+  onSubmit: (cents: number[], seconds: number) => Promise<boolean>;
 };
 
 const Playing = ({
@@ -379,7 +461,9 @@ const Playing = ({
 }: PlayingProps) => {
   const count = day.strings.length;
   const [degrees, setDegrees] = useState<number[]>(() =>
-    loadPegs(storageKey, count)
+    storageKey === undefined
+      ? Array.from({ length: count }, () => 0)
+      : loadPegs(storageKey, count)
   );
   // The latest angles, even between renders: a fast drag sends several turns per frame.
   const latest = useRef(degrees);
@@ -395,13 +479,15 @@ const Playing = ({
 
   useEffect(() => {
     const timer = window.setInterval(
-      () => setClock((Date.now() - startedAt) / 1000),
+      () => setClock(secondsSince(startedAt)),
       250
     );
     return () => window.clearInterval(timer);
   }, [startedAt]);
 
-  useEffect(() => savePegs(storageKey, degrees), [storageKey, degrees]);
+  useEffect(() => {
+    if (storageKey !== undefined) savePegs(storageKey, degrees);
+  }, [storageKey, degrees]);
 
   useEffect(
     () => () => {
@@ -445,10 +531,11 @@ const Playing = ({
     setBusy(true);
     for (const p of plucks.current) p?.stop();
     const done = await onSubmit(
-      day.strings.map((s, i) => pegCents(s, latest.current[i] ?? 0))
+      day.strings.map((s, i) => pegCents(s, latest.current[i] ?? 0)),
+      secondsSince(startedAt)
     );
-    if (done) clearPegs(storageKey);
-    else setBusy(false);
+    if (!done) setBusy(false);
+    else if (storageKey !== undefined) clearPegs(storageKey);
   };
 
   const { flats } = day.tuning;
@@ -485,8 +572,8 @@ const Playing = ({
       <div className="w-full">
         <p className="muted text-sm mb-2">
           {settings.hard
-            ? 'Hard mode: only the lowest string has a note to match'
-            : 'Tap to hear how each string should sound'}
+            ? 'Hard mode: you only get a note for the lowest string'
+            : 'Tap a note to hear how that string should sound'}
         </p>
         <div className="flex gap-1.5">
           {day.strings.map((s, i) => (
@@ -506,16 +593,19 @@ const Playing = ({
       <button
         type="button"
         className="btn btn-primary w-full"
-        disabled={busy}
+        // Nothing starts in tune, so this can only be a slip (like tapping "Open the case" twice).
+        disabled={busy || !turned}
         onClick={() => void lockIn()}
       >
         {busy ? 'Marking…' : 'Lock in my tuning'}
       </button>
       <p className="muted text-sm text-center text-balance">
-        Drag a peg up or down to turn it. Tap a string to pluck it.{' '}
-        {fullSpeedLeft > 0
-          ? `Full speed points for ${fullSpeedLeft} more seconds.`
-          : 'Speed points are dropping, but accuracy counts most.'}
+        Drag a peg up or down to turn it. Tap a string to pluck it.
+        {storageKey === undefined
+          ? ''
+          : fullSpeedLeft > 0
+            ? ` Full speed points for another ${fullSpeedLeft} s.`
+            : ' Speed points are dropping, but accuracy still counts most.'}
       </p>
     </>
   );

@@ -10,9 +10,10 @@ import {
   type Launch,
 } from '../../shared/daily.ts';
 import type { Kv } from './kv.ts';
+import { tryLock, withLock } from './lock.ts';
 import { keys, PUZZLE_DATA_TTL } from './store.ts';
 
-/** Marks a day whose post a moderator deleted, so the hourly check doesn't recreate it. */
+/** Marks a day whose post a moderator deleted, so the scheduler doesn't recreate it. */
 const DELETED = 'deleted';
 
 export type DailyPost = { postId: string; url: string; created: boolean };
@@ -59,7 +60,7 @@ const urlFor = async (
 
 /**
  * Makes sure the puzzle has a post. Safe to call any number of times, from any number
- * of places at once (hourly scheduler, install/upgrade triggers, moderator menu).
+ * of places at once (scheduler, install/upgrade triggers, moderator menu).
  * With `force`, a post is made even if a moderator deleted the earlier one.
  */
 export const ensureDailyPost = async (
@@ -84,10 +85,8 @@ export const ensureDailyPost = async (
   if (before && before !== 'deleted') return before;
 
   // Only one caller gets to make the post.
-  const lockKey = keys.dayPostLock(puzzle);
-  const claim = await kv.incrBy(lockKey, 1);
-  await kv.expire(lockKey, 120);
-  if (claim !== 1) return undefined;
+  const release = await tryLock(kv, keys.dayPostLock(puzzle));
+  if (!release) return undefined;
 
   try {
     // Another caller may have made the post between our first check and our claim.
@@ -99,7 +98,7 @@ export const ensureDailyPost = async (
     const post = await deps.submitPost({
       puzzle,
       title: `${name}: ${puzzleDateLabel(puzzle)}`,
-      text: `${name}. Play back a short melody from memory, then tune the day’s instrument by ear. Open this post in the Reddit app or on new Reddit to play.`,
+      text: `${name}: play back a short melody from memory, then tune a mystery instrument by ear. To play, open this post in the Reddit app or on new Reddit.`,
     });
     const url = `https://www.reddit.com${post.permalink}`;
     const expiration = expiresIn(PUZZLE_DATA_TTL);
@@ -113,7 +112,7 @@ export const ensureDailyPost = async (
     await pinDaily(deps, post.id, puzzle);
     return { postId: post.id, url, created: true };
   } finally {
-    await kv.del(lockKey);
+    await release();
   }
 };
 
@@ -148,19 +147,25 @@ export const ensureScoreThread = async (
   if (existing) return existing;
 
   // Two players sharing at once must not make two pinned comments.
-  const lockKey = `${key}:lock`;
-  const claim = await kv.incrBy(lockKey, 1);
-  await kv.expire(lockKey, 60);
-  if (claim !== 1) throw new Error('The scores comment is still being made');
-  try {
+  const id = await withLock(kv, `${key}:lock`, async () => {
     const madeMeanwhile = await kv.get(key);
     if (madeMeanwhile) return madeMeanwhile;
     const commentId = await create(postId);
     await kv.set(key, commentId, { expiration: expiresIn(PUZZLE_DATA_TTL) });
     return commentId;
-  } finally {
-    await kv.del(lockKey);
-  }
+  });
+  if (!id) throw new Error('The scores comment is still being made');
+  return id;
+};
+
+/** Called when a comment is deleted. If it was the pinned scores one, the next share makes a new one. */
+export const forgetScoreThread = async (
+  kv: Kv,
+  postId: string,
+  commentId: string
+): Promise<void> => {
+  const key = keys.scoreThread(postId);
+  if ((await kv.get(key)) === commentId) await kv.del(key);
 };
 
 /** The puzzle a post belongs to. Posts Pitched didn't make (old test posts) show today's puzzle. */

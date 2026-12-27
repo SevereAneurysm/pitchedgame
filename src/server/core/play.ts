@@ -41,11 +41,11 @@ import {
   type TuningSettings,
 } from '../../shared/tuning.ts';
 import type { Kv } from './kv.ts';
+import { tryLock, withLock } from './lock.ts';
 import {
   getSalt,
   getStats,
   keys,
-  percentileFor,
   PUZZLE_DATA_TTL,
   readJson,
   recordGame,
@@ -53,6 +53,7 @@ import {
   rewriteJson,
   saveSettings,
   saveTuningSettings,
+  standingFor,
   writeJson,
 } from './store.ts';
 
@@ -73,7 +74,8 @@ const fail = <T>(status: FailStatus, message: string): Outcome<T> => ({
 /** An attempt (and its saved key presses) lives two days: long enough to finish after midnight. */
 export const ATTEMPT_TTL = 2 * 24 * 60 * 60;
 const ZEN_RUN_TTL = 24 * 60 * 60;
-const LOCK_SECONDS = 60;
+
+const PUZZLE_OVER = 'This puzzle is over. Today’s Pitched is in a new post.';
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null;
@@ -82,16 +84,20 @@ type Attempt = {
   settings: Settings;
   listens: number;
   playing: boolean;
+  /** When listening ended, which starts the clock. */
+  playingAt?: number;
   played?: number[];
+  /** The browser's ID for the last listen, so sending it twice uses up one. */
+  lastListen?: string;
 };
 
-const isAttempt = (v: unknown): v is Attempt =>
+export const isAttempt = (v: unknown): v is Attempt =>
   isObject(v) &&
   isObject(v.settings) &&
   typeof v.listens === 'number' &&
   typeof v.playing === 'boolean';
 
-const isMemoryResult = (v: unknown): v is MemoryResult =>
+export const isMemoryResult = (v: unknown): v is MemoryResult =>
   isObject(v) &&
   typeof v.puzzle === 'number' &&
   Array.isArray(v.marks) &&
@@ -103,14 +109,16 @@ type ZenRun = {
   index: number;
   score: number;
   lives: number;
+  /** The last phrase's marks, in case the reply never arrived and it's sent again. */
+  last?: { index: number; reply: ZenPhraseResponse };
 };
 
 type TuningAttempt = { settings: TuningSettings; startedAt: number };
 
-const isTuningAttempt = (v: unknown): v is TuningAttempt =>
+export const isTuningAttempt = (v: unknown): v is TuningAttempt =>
   isObject(v) && isObject(v.settings) && typeof v.startedAt === 'number';
 
-const isTuningResult = (v: unknown): v is TuningResult =>
+export const isTuningResult = (v: unknown): v is TuningResult =>
   isObject(v) &&
   typeof v.puzzle === 'number' &&
   typeof v.tuning === 'string' &&
@@ -140,17 +148,32 @@ export const readPlayed = (
   return notes;
 };
 
-/** Takes a short lock. True for exactly one caller until it expires or is released. */
-const claim = async (kv: Kv, key: string): Promise<boolean> => {
-  const count = await kv.incrBy(key, 1);
-  await kv.expire(key, LOCK_SECONDS);
-  return count === 1;
-};
-
 // ---------- Both daily games ----------
 
-/** Who is playing which puzzle, and what day it is now. */
-export type DailyCtx = { userId: string; puzzle: number; today: number };
+/**
+ * Who is playing which puzzle, and what day it is now.
+ * A guest is logged out (see guests.ts). They can play, but nothing counts until they log in.
+ */
+export type DailyCtx = {
+  userId: string;
+  puzzle: number;
+  today: number;
+  guest?: boolean;
+};
+
+/** A guest's result only has to last until they log in. */
+const resultTtl = (ctx: DailyCtx): number =>
+  ctx.guest ? ATTEMPT_TTL : PUZZLE_DATA_TTL;
+
+/** Runs one change to an attempt at a time, whatever other tabs and retries are doing. */
+export const withAttempt = async <T>(
+  kv: Kv,
+  { puzzle, userId }: DailyCtx,
+  mode: Mode,
+  task: () => Promise<Outcome<T>>
+): Promise<Outcome<T>> =>
+  (await withLock(kv, `${keys.attempt(puzzle, mode, userId)}:lock`, task)) ??
+  fail(409, 'Still saving your last move. Try again in a moment.');
 
 /** Today's puzzle is open; yesterday's only for finishing an attempt started before midnight. */
 export const puzzleIsOpen = (
@@ -174,7 +197,13 @@ export const memoryState = async (
       keys.result(puzzle, 'memory', userId),
       isMemoryResult
     );
-    if (result) return { status: 'done', result, melody };
+    if (result)
+      return {
+        status: 'done',
+        result,
+        melody,
+        standing: await standingFor(kv, puzzle, 'memory', userId),
+      };
   }
   // An attempt started just before midnight UTC can still be finished afterwards.
   const attempt =
@@ -211,68 +240,73 @@ export const startMemory = async (
   settingsInput: unknown
 ): Promise<Outcome<MemoryState>> => {
   const { userId, puzzle, today } = ctx;
-  if (!puzzleIsOpen(puzzle, today, false))
-    return fail(
-      400,
-      'This puzzle has finished. Today’s Pitched is a new post.'
+  if (!puzzleIsOpen(puzzle, today, false)) return fail(400, PUZZLE_OVER);
+  return withAttempt(kv, ctx, 'memory', async () => {
+    const current = await memoryState(kv, puzzle, today, userId);
+    if (current.status !== 'new') return ok(current);
+    const settings = cleanSettings(settingsInput);
+    await writeJson(
+      kv,
+      keys.attempt(puzzle, 'memory', userId),
+      { settings, listens: 0, playing: false },
+      ATTEMPT_TTL
     );
-  const current = await memoryState(kv, puzzle, today, userId);
-  if (current.status !== 'new') return ok(current);
-
-  // Two tabs pressing Start at once: only the first one's settings count.
-  if (
-    !(await claim(kv, `${keys.attempt(puzzle, 'memory', userId)}:start-lock`))
-  ) {
-    const again = await memoryState(kv, puzzle, today, userId);
-    return again.status === 'new'
-      ? fail(409, 'Today’s puzzle is already starting.')
-      : ok(again);
-  }
-  const settings = cleanSettings(settingsInput);
-  await writeJson(
-    kv,
-    keys.attempt(puzzle, 'memory', userId),
-    { settings, listens: 0, playing: false },
-    ATTEMPT_TTL
-  );
-  await saveSettings(kv, userId, settings);
-  return ok(await memoryState(kv, puzzle, today, userId));
+    if (!ctx.guest) await saveSettings(kv, userId, settings);
+    return ok(await memoryState(kv, puzzle, today, userId));
+  });
 };
 
-/** Uses up one of the three listens. */
+/** Uses up one of the three listens. `listenId` is the browser's own ID for this listen. */
 export const listenMemory = async (
   kv: Kv,
-  ctx: DailyCtx
+  ctx: DailyCtx,
+  listenId?: unknown
 ): Promise<Outcome<{ listens: number }>> => {
-  if (!puzzleIsOpen(ctx.puzzle, ctx.today, true))
-    return fail(400, 'This puzzle has finished.');
+  if (!puzzleIsOpen(ctx.puzzle, ctx.today, true)) return fail(400, PUZZLE_OVER);
   const key = keys.attempt(ctx.puzzle, 'memory', ctx.userId);
-  const attempt = await readJson(kv, key, isAttempt);
-  if (!attempt || attempt.playing)
-    return fail(400, 'Listening is over for today.');
-  if (attempt.listens >= MEMORY_LISTENS)
-    return fail(400, 'You have used all three listens.');
-  // Two tabs listening at once use up one listen, not two.
-  if (!(await claim(kv, `${key}:listen:${attempt.listens}`)))
-    return ok({ listens: attempt.listens + 1 });
-  const listens = attempt.listens + 1;
-  await rewriteJson(kv, key, { ...attempt, listens }, ATTEMPT_TTL);
-  return ok({ listens });
+  const id =
+    typeof listenId === 'string' && listenId.length <= 64
+      ? listenId
+      : undefined;
+  return withAttempt(kv, ctx, 'memory', async () => {
+    const attempt = await readJson(kv, key, isAttempt);
+    if (!attempt || attempt.playing)
+      return fail(400, 'You’ve finished listening. Time to play!');
+    if (id && attempt.lastListen === id)
+      return ok({ listens: attempt.listens });
+    if (attempt.listens >= MEMORY_LISTENS)
+      return fail(400, 'That was your last listen. Time to play!');
+    const listens = attempt.listens + 1;
+    await rewriteJson(
+      kv,
+      key,
+      { ...attempt, listens, ...(id ? { lastListen: id } : {}) },
+      ATTEMPT_TTL
+    );
+    return ok({ listens });
+  });
 };
 
-/** Ends listening. From now on, every key press counts. */
+/** Ends listening and starts the clock. From now on, every key press counts. */
 export const readyMemory = async (
   kv: Kv,
-  ctx: DailyCtx
+  ctx: DailyCtx,
+  now: number = Date.now()
 ): Promise<Outcome<MemoryState>> => {
-  if (!puzzleIsOpen(ctx.puzzle, ctx.today, true))
-    return fail(400, 'This puzzle has finished.');
+  if (!puzzleIsOpen(ctx.puzzle, ctx.today, true)) return fail(400, PUZZLE_OVER);
   const key = keys.attempt(ctx.puzzle, 'memory', ctx.userId);
-  const attempt = await readJson(kv, key, isAttempt);
-  if (attempt && !attempt.playing) {
-    await rewriteJson(kv, key, { ...attempt, playing: true }, ATTEMPT_TTL);
-  }
-  return ok(await memoryState(kv, ctx.puzzle, ctx.today, ctx.userId));
+  return withAttempt(kv, ctx, 'memory', async () => {
+    const attempt = await readJson(kv, key, isAttempt);
+    if (attempt && !attempt.playing) {
+      await rewriteJson(
+        kv,
+        key,
+        { ...attempt, playing: true, playingAt: now },
+        ATTEMPT_TTL
+      );
+    }
+    return ok(await memoryState(kv, ctx.puzzle, ctx.today, ctx.userId));
+  });
 };
 
 /**
@@ -285,20 +319,20 @@ export const pressMemory = async (
   index: unknown,
   midi: unknown
 ): Promise<Outcome<{ saved: number }>> => {
-  if (!puzzleIsOpen(ctx.puzzle, ctx.today, true))
-    return fail(400, 'This puzzle has finished.');
+  if (!puzzleIsOpen(ctx.puzzle, ctx.today, true)) return fail(400, PUZZLE_OVER);
   const key = keys.attempt(ctx.puzzle, 'memory', ctx.userId);
-  const attempt = await readJson(kv, key, isAttempt);
-  if (!attempt || !attempt.playing) return fail(400, 'Not playing right now.');
-  const played = attempt.played ?? [];
-  if (
-    index === played.length &&
-    played.length < MEMORY_LENGTH &&
-    typeof midi === 'number' &&
-    isOnKeyboard(midi) &&
-    // Two tabs pressing at once: the first press for each position wins.
-    (await claim(kv, `${key}:press:${played.length}`))
-  ) {
+  return withAttempt(kv, ctx, 'memory', async () => {
+    const attempt = await readJson(kv, key, isAttempt);
+    if (!attempt || !attempt.playing)
+      return fail(400, 'It isn’t your turn to play yet.');
+    const played = attempt.played ?? [];
+    if (
+      index !== played.length ||
+      played.length >= MEMORY_LENGTH ||
+      typeof midi !== 'number' ||
+      !isOnKeyboard(midi)
+    )
+      return ok({ saved: played.length });
     await rewriteJson(
       kv,
       key,
@@ -306,9 +340,23 @@ export const pressMemory = async (
       ATTEMPT_TTL
     );
     return ok({ saved: played.length + 1 });
-  }
-  return ok({ saved: played.length });
+  });
 };
+
+/** Adds a finished game to the player's points, streak and leaderboards, once. */
+export const countMemory = (
+  kv: Kv,
+  userId: string,
+  result: MemoryResult
+): Promise<void> =>
+  recordGame(
+    kv,
+    userId,
+    'memory',
+    result.puzzle,
+    result.points,
+    result.seconds
+  );
 
 /**
  * Marks the attempt. Notes already saved press by press win over what the browser sends,
@@ -317,62 +365,61 @@ export const pressMemory = async (
 export const submitMemory = async (
   kv: Kv,
   ctx: DailyCtx,
-  playedInput: unknown
+  playedInput: unknown,
+  now: number = Date.now()
 ): Promise<Outcome<{ memory: MemoryState; stats: UserStats }>> => {
   const { userId, today, puzzle } = ctx;
-  if (!puzzleIsOpen(puzzle, today, true))
-    return fail(400, 'This puzzle has finished.');
+  if (!puzzleIsOpen(puzzle, today, true)) return fail(400, PUZZLE_OVER);
+  const attemptKey = keys.attempt(puzzle, 'memory', userId);
 
-  const current = await memoryState(kv, puzzle, today, userId);
-  if (current.status === 'done') {
-    return ok({ memory: current, stats: await getStats(kv, userId, today) });
-  }
-  if (current.status !== 'listening' && current.status !== 'playing') {
-    return fail(400, 'Start today’s puzzle first.');
-  }
+  return withAttempt(kv, ctx, 'memory', async () => {
+    const finish = async (result: MemoryResult) => {
+      // Also on a repeat submit: the first one may have failed before it counted.
+      if (!ctx.guest) await countMemory(kv, userId, result);
+      return ok({
+        memory: await memoryState(kv, puzzle, today, userId),
+        stats: await getStats(kv, userId, today),
+      });
+    };
 
-  const melody = current.melody;
-  const sent = readPlayed(playedInput, melody.notes.length);
-  if (!sent) return fail(400, `Play exactly ${melody.notes.length} notes.`);
-  const saved =
-    current.status === 'playing' ? current.played.slice(0, sent.length) : [];
-  const played = [...saved, ...sent.slice(saved.length)];
+    const current = await memoryState(kv, puzzle, today, userId);
+    if (current.status === 'done') return finish(current.result);
+    if (current.status !== 'playing')
+      return fail(400, 'Listen to today’s melody first.');
 
-  if (!(await claim(kv, `${keys.result(puzzle, 'memory', userId)}:lock`))) {
-    // A second submit (double tap, second tab): hand back the first one's result if it's in.
-    const again = await memoryState(kv, puzzle, today, userId);
-    if (again.status === 'done')
-      return ok({ memory: again, stats: await getStats(kv, userId, today) });
-    return fail(409, 'Your answer is already being marked.');
-  }
+    const { melody } = current;
+    const sent = readPlayed(playedInput, melody.notes.length);
+    if (!sent) return fail(400, `Play all ${melody.notes.length} notes first.`);
+    const saved = current.played.slice(0, sent.length);
+    const played = [...saved, ...sent.slice(saved.length)];
 
-  const grade = gradeAttempt(
-    melody.notes.map((n) => n.midi),
-    played
-  );
-  const mult = multiplier(current.settings);
-  const result: MemoryResult = {
-    puzzle,
-    played,
-    marks: grade.marks,
-    points: pointsFor(grade.fraction, mult),
-    accuracy: grade.accuracy,
-    multiplier: mult,
-    settings: current.settings,
-    commented: false,
-  };
-  await writeJson(
-    kv,
-    keys.result(puzzle, 'memory', userId),
-    result,
-    PUZZLE_DATA_TTL
-  );
-  await kv.del(keys.attempt(puzzle, 'memory', userId));
-  await recordGame(kv, userId, 'memory', puzzle, result.points);
-
-  return ok({
-    memory: { status: 'done', result, melody },
-    stats: await getStats(kv, userId, today),
+    const attempt = await readJson(kv, attemptKey, isAttempt);
+    const grade = gradeAttempt(
+      melody.notes.map((n) => n.midi),
+      played
+    );
+    const mult = multiplier(current.settings);
+    const result: MemoryResult = {
+      puzzle,
+      played,
+      marks: grade.marks,
+      points: pointsFor(grade.fraction, mult),
+      accuracy: grade.accuracy,
+      multiplier: mult,
+      settings: current.settings,
+      ...(attempt?.playingAt === undefined
+        ? {}
+        : { seconds: Math.max(0, (now - attempt.playingAt) / 1000) }),
+      commented: false,
+    };
+    await writeJson(
+      kv,
+      keys.result(puzzle, 'memory', userId),
+      result,
+      resultTtl(ctx)
+    );
+    await kv.del(attemptKey);
+    return finish(result);
   });
 };
 
@@ -397,12 +444,7 @@ export const tuningState = async (
         status: 'done',
         result,
         puzzle: day,
-        percentile: await percentileFor(
-          kv,
-          puzzle,
-          'tuning',
-          result.grade.points
-        ),
+        standing: await standingFor(kv, puzzle, 'tuning', userId),
       };
     }
   }
@@ -438,26 +480,29 @@ export const startTuning = async (
   now: number = Date.now()
 ): Promise<Outcome<TuningState>> => {
   const { userId, puzzle, today } = ctx;
-  if (!puzzleIsOpen(puzzle, today, false))
-    return fail(
-      400,
-      'This puzzle has finished. Today’s Pitched is a new post.'
+  if (!puzzleIsOpen(puzzle, today, false)) return fail(400, PUZZLE_OVER);
+  return withAttempt(kv, ctx, 'tuning', async () => {
+    const current = await tuningState(kv, puzzle, today, userId, now);
+    if (current.status !== 'new') return ok(current);
+    const settings = cleanTuningSettings(settingsInput);
+    await writeJson(
+      kv,
+      keys.attempt(puzzle, 'tuning', userId),
+      { settings, startedAt: now },
+      ATTEMPT_TTL
     );
-  const current = await tuningState(kv, puzzle, today, userId, now);
-  if (current.status !== 'new') return ok(current);
-
-  const key = keys.attempt(puzzle, 'tuning', userId);
-  if (!(await claim(kv, `${key}:start-lock`))) {
-    const again = await tuningState(kv, puzzle, today, userId, now);
-    return again.status === 'new'
-      ? fail(409, 'Today’s puzzle is already starting.')
-      : ok(again);
-  }
-  const settings = cleanTuningSettings(settingsInput);
-  await writeJson(kv, key, { settings, startedAt: now }, ATTEMPT_TTL);
-  await saveTuningSettings(kv, userId, settings);
-  return ok(await tuningState(kv, puzzle, today, userId, now));
+    if (!ctx.guest) await saveTuningSettings(kv, userId, settings);
+    return ok(await tuningState(kv, puzzle, today, userId, now));
+  });
 };
+
+/** Adds a finished game to the player's points, streak and leaderboards, once. */
+export const countTuning = (
+  kv: Kv,
+  userId: string,
+  { puzzle, grade }: TuningResult
+): Promise<void> =>
+  recordGame(kv, userId, 'tuning', puzzle, grade.points, grade.seconds);
 
 /** Stops the clock and marks each string. Only one result per player per puzzle. */
 export const submitTuning = async (
@@ -467,39 +512,42 @@ export const submitTuning = async (
   now: number = Date.now()
 ): Promise<Outcome<{ tuning: TuningState; stats: UserStats }>> => {
   const { userId, puzzle, today } = ctx;
-  if (!puzzleIsOpen(puzzle, today, true))
-    return fail(400, 'This puzzle has finished.');
-  const current = await tuningState(kv, puzzle, today, userId, now);
-  if (current.status === 'done')
-    return ok({ tuning: current, stats: await getStats(kv, userId, today) });
-  if (current.status !== 'playing')
-    return fail(400, 'Open today’s case first.');
-  const cents = readCents(centsInput, current.puzzle.strings.length);
-  if (!cents) return fail(400, 'Send where each string ended up.');
+  if (!puzzleIsOpen(puzzle, today, true)) return fail(400, PUZZLE_OVER);
 
-  const resultKey = keys.result(puzzle, 'tuning', userId);
-  if (!(await claim(kv, `${resultKey}:lock`))) {
-    const again = await tuningState(kv, puzzle, today, userId, now);
-    if (again.status === 'done')
-      return ok({ tuning: again, stats: await getStats(kv, userId, today) });
-    return fail(409, 'Your tuning is already being marked.');
-  }
+  return withAttempt(kv, ctx, 'tuning', async () => {
+    const finish = async (result: TuningResult) => {
+      // Also on a repeat submit: the first one may have failed before it counted.
+      if (!ctx.guest) await countTuning(kv, userId, result);
+      return ok({
+        tuning: await tuningState(kv, puzzle, today, userId, now),
+        stats: await getStats(kv, userId, today),
+      });
+    };
 
-  const { instrument, tuning } = current.puzzle;
-  const result: TuningResult = {
-    puzzle,
-    instrument: instrument.id,
-    tuning: tuningTitle(instrument, tuning),
-    settings: current.settings,
-    grade: gradeTuning(cents, current.elapsedMs / 1000, current.settings),
-    commented: false,
-  };
-  await writeJson(kv, resultKey, result, PUZZLE_DATA_TTL);
-  await kv.del(keys.attempt(puzzle, 'tuning', userId));
-  await recordGame(kv, userId, 'tuning', puzzle, result.grade.points);
-  return ok({
-    tuning: await tuningState(kv, puzzle, today, userId, now),
-    stats: await getStats(kv, userId, today),
+    const current = await tuningState(kv, puzzle, today, userId, now);
+    if (current.status === 'done') return finish(current.result);
+    if (current.status !== 'playing')
+      return fail(400, 'Open today’s case first.');
+    const cents = readCents(centsInput, current.puzzle.strings.length);
+    if (!cents) return fail(400, 'That tuning didn’t come through. Try again.');
+
+    const { instrument, tuning } = current.puzzle;
+    const result: TuningResult = {
+      puzzle,
+      instrument: instrument.id,
+      tuning: tuningTitle(instrument, tuning),
+      settings: current.settings,
+      grade: gradeTuning(cents, current.elapsedMs / 1000, current.settings),
+      commented: false,
+    };
+    await writeJson(
+      kv,
+      keys.result(puzzle, 'tuning', userId),
+      result,
+      resultTtl(ctx)
+    );
+    await kv.del(keys.attempt(puzzle, 'tuning', userId));
+    return finish(result);
   });
 };
 
@@ -507,7 +555,7 @@ export const submitTuning = async (
 
 /** Shown when Reddit refuses the player's comment; nothing is marked as shared. */
 export const COMMENT_FAILED_MESSAGE =
-  "Reddit didn't accept the comment. Try again in a moment.";
+  'Reddit didn’t take the comment. Try again in a moment.';
 
 const isMode = (v: unknown): v is Mode => v === 'memory' || v === 'tuning';
 
@@ -550,47 +598,59 @@ export const commentOnResult = async (
     scoreOnly: boolean
   ) => Promise<{ permalink?: string | undefined }>
 ): Promise<Outcome<{ url: string | null }>> => {
-  if (!isMode(mode)) return fail(400, 'Share a Memory or a Tuning result.');
+  if (!isMode(mode)) return fail(400, 'You can share Memory or Tuning.');
   const key = keys.result(puzzle, mode, userId);
   const finished = await finishedGame(kv, key, mode, number);
-  if (!finished)
-    return fail(400, 'Finish the puzzle before sharing your result.');
+  if (!finished) return fail(400, 'Finish the puzzle first, then share it.');
   if (finished.result.commented)
-    return fail(400, 'You have already shared this result.');
+    return fail(400, 'You’ve already shared this one.');
   if (textInput !== undefined && typeof textInput !== 'string')
-    return fail(400, 'Your comment must be text.');
+    return fail(400, 'Comments can only be text.');
   const text = typeof textInput === 'string' ? textInput : '';
   if (text.length > COMMENT_MAX_LENGTH)
     return fail(
       400,
-      `Keep your comment to ${COMMENT_MAX_LENGTH} characters or fewer.`
+      `That’s too long. Keep it to ${COMMENT_MAX_LENGTH} characters.`
     );
 
-  const lockKey = `${key}:comment-lock`;
-  if (!(await claim(kv, lockKey)))
-    return fail(409, 'Your comment is already being posted.');
-
-  let comment: { permalink?: string | undefined };
+  const release = await tryLock(kv, `${key}:comment-lock`);
+  if (!release) return fail(409, 'Your comment is already on its way.');
   try {
-    comment = await post(buildComment(text, finished.line), text.trim() === '');
-  } catch (error) {
-    // Reddit refused (no comment permission, rate limit, locked post, outage).
-    // Free the lock so the player can try again, and say so plainly.
-    await kv.del(lockKey);
-    console.error(`Comment for puzzle ${puzzle} failed:`, error);
-    return fail(502, COMMENT_FAILED_MESSAGE);
+    // Another tab may have shared it since the first check.
+    const latest = await finishedGame(kv, key, mode, number);
+    if (latest?.result.commented)
+      return fail(400, 'You’ve already shared this one.');
+
+    let comment: { permalink?: string | undefined };
+    try {
+      comment = await post(
+        buildComment(text, finished.line),
+        text.trim() === ''
+      );
+    } catch (error) {
+      // Reddit refused (no comment permission, rate limit, locked post, outage).
+      console.error(`Comment for puzzle ${puzzle} failed:`, error);
+      return fail(502, COMMENT_FAILED_MESSAGE);
+    }
+    try {
+      await rewriteJson(
+        kv,
+        key,
+        { ...finished.result, commented: true },
+        PUZZLE_DATA_TTL
+      );
+    } catch (error) {
+      // The comment is up, so say so. An error here would only get it posted twice.
+      console.error(`Marking puzzle ${puzzle} as shared failed:`, error);
+    }
+    return ok({
+      url: comment.permalink
+        ? `https://www.reddit.com${comment.permalink}`
+        : null,
+    });
+  } finally {
+    await release();
   }
-  await rewriteJson(
-    kv,
-    key,
-    { ...finished.result, commented: true },
-    PUZZLE_DATA_TTL
-  );
-  return ok({
-    url: comment.permalink
-      ? `https://www.reddit.com${comment.permalink}`
-      : null,
-  });
 };
 
 // ---------- Zen ----------
@@ -609,7 +669,9 @@ export const startZen = async (
     score: 0,
     lives: ZEN_LIVES,
   };
-  await writeJson(kv, keys.zenRun(userId), run, ZEN_RUN_TTL);
+  const save = () => writeJson(kv, keys.zenRun(userId), run, ZEN_RUN_TTL);
+  // Not while a phrase of the last run is being marked: that would bring the old run back.
+  await withLock(kv, `${keys.zenRun(userId)}:lock`, save);
   const stats = await getStats(kv, userId, today);
   return {
     seed: run.seed,
@@ -620,55 +682,66 @@ export const startZen = async (
   };
 };
 
+/** Marks one phrase. A phrase sent twice is marked once, and gets the same reply both times. */
 export const zenPhrase = async (
   kv: Kv,
   userId: string,
   index: unknown,
-  playedInput: unknown
+  playedInput: unknown,
+  /** Logged out: the run works the same, but no best score is kept. */
+  guest = false
 ): Promise<Outcome<ZenPhraseResponse>> => {
-  const run = await readJson(kv, keys.zenRun(userId), isZenRun);
-  if (!run) return fail(400, 'Start a new Zen run.');
-  if (index !== run.index)
-    return fail(400, 'That phrase is out of order. Start a new Zen run.');
+  const key = keys.zenRun(userId);
+  const outcome = await withLock(
+    kv,
+    `${key}:lock`,
+    async (): Promise<Outcome<ZenPhraseResponse>> => {
+      const run = await readJson(kv, key, isZenRun);
+      if (!run) return fail(400, 'That run has ended. Start a new one.');
+      if (run.last && index === run.last.index) return ok(run.last.reply);
+      if (index !== run.index || run.lives <= 0)
+        return fail(400, 'This run moved on in another tab. Start a new one.');
 
-  const melody = zenMelody(run.seed, run.index);
-  const played = readPlayed(playedInput, melody.notes.length);
-  if (!played) return fail(400, `Play exactly ${melody.notes.length} notes.`);
+      const melody = zenMelody(run.seed, run.index);
+      const played = readPlayed(playedInput, melody.notes.length);
+      if (!played)
+        return fail(400, `Play all ${melody.notes.length} notes first.`);
 
-  // Each phrase is marked once, even if it's sent twice.
-  if (!(await claim(kv, `${keys.zenRun(userId)}:${run.seed}:${run.index}`)))
-    return fail(409, 'That phrase was already marked.');
-
-  const grade = gradeAttempt(
-    melody.notes.map((n) => n.midi),
-    played
+      const grade = gradeAttempt(
+        melody.notes.map((n) => n.midi),
+        played
+      );
+      const points = pointsFor(
+        grade.fraction,
+        multiplier(cleanSettings(run.settings))
+      );
+      const step = advanceZen(run, grade.accuracy, points);
+      // Only the best run is kept: the score is saved whenever it beats the best so far.
+      const { best, newBest } = guest
+        ? { best: step.score, newBest: false }
+        : await recordZen(kv, userId, step.score);
+      const reply: ZenPhraseResponse = {
+        marks: grade.marks,
+        accuracy: grade.accuracy,
+        points,
+        score: step.score,
+        lives: step.lives,
+        lostLife: step.lostLife,
+        gameOver: step.gameOver,
+        nextIndex: step.index,
+        best,
+        newBest,
+      };
+      const next: ZenRun = {
+        ...run,
+        index: step.index,
+        score: step.score,
+        lives: step.lives,
+        last: { index: run.index, reply },
+      };
+      await writeJson(kv, key, next, ZEN_RUN_TTL);
+      return ok(reply);
+    }
   );
-  const points = pointsFor(
-    grade.fraction,
-    multiplier(cleanSettings(run.settings))
-  );
-  const step = advanceZen(run, grade.accuracy, points);
-  const next: ZenRun = {
-    ...run,
-    index: step.index,
-    score: step.score,
-    lives: step.lives,
-  };
-  // Only the best run is kept: the score is saved whenever it beats the best so far.
-  const { best, newBest } = await recordZen(kv, userId, next.score);
-  if (step.gameOver) await kv.del(keys.zenRun(userId));
-  else await writeJson(kv, keys.zenRun(userId), next, ZEN_RUN_TTL);
-
-  return ok({
-    marks: grade.marks,
-    accuracy: grade.accuracy,
-    points,
-    score: next.score,
-    lives: next.lives,
-    lostLife: step.lostLife,
-    gameOver: step.gameOver,
-    nextIndex: next.index,
-    best,
-    newBest,
-  });
+  return outcome ?? fail(409, 'Still marking that phrase. Try again.');
 };

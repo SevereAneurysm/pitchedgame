@@ -12,10 +12,14 @@ You are writing a Devvit web application that will be executed on Reddit.com.
 - `/src/server`: **Backend Code**. This runs in a secure, serverless environment.
   - `index.ts`: Main server entry point (Hono app).
   - `routes/`: thin Hono routes. `api.ts` (game API), `menu.ts`, `scheduler.ts`, `triggers.ts` (each mapped in `devvit.json`).
-  - `core/`: the logic. `play.ts` (Memory, Tuning, comments, Zen), `store.ts` (every Redis key and user data), `posts.ts` (daily posts, pinning, the scores comment), `launch.ts` (preview or live data), `kv.ts` (the Redis type), `devvit.ts` (wires the real `redis`/`reddit`/`settings`/`context`).
+  - `core/`: the logic. `play.ts` (Memory, Tuning, comments, Zen), `guests.ts` (logged-out players, and what happens when they log in), `store.ts` (every Redis key and user data), `lock.ts` (one request at a time), `leaderboard.ts`, `reminders.ts` (daily push notifications), `posts.ts` (daily posts, pinning, the scores comment), `launch.ts` (preview or live data), `kv.ts` (the Redis type), `devvit.ts` (wires the real `redis`/`reddit`/`settings`/`context`).
   - Core code takes a `Kv` (or other dependencies) as an argument instead of importing `redis` or `reddit`, so it can be unit-tested. Only routes and `core/devvit.ts` import from `@devvit/web/server`.
   - Don't use `redis.global`: Reddit refuses it unless it has approved the app for it, and the test kit doesn't show that. Players and scores belong to each subreddit. What must match everywhere comes from app settings: `launchDate` (the number) and `puzzleSecret` (the puzzles).
   - Players and scores go through `stores` from `core/devvit.ts`, picked with `storeFor`. Before the launch date, they go under `preview:` and never count.
+  - Anything that reads a value, changes it and writes it back does so inside `withLock`, and has to be safe to send twice: the browser retries. `recordGame` counts each game once, however often it's called. `tests/flaky.test.ts` checks this with random Redis failures.
+  - Logged-out players are a `DailyCtx` with `guest: true`. Nothing they do may reach a user record or a leaderboard until `adoptGuestGames` moves it to their account.
+  - By score, `zRange` returns at most 1,000 members unless you pass a `limit`.
+  - Push notifications need Reddit's approval, wording included, so everything about them sits behind the `reminders` app setting. Check with a human before changing `REMINDER_TITLE` or `REMINDER_BODY`.
   - Score-only comments must reply to the pinned scores comment, and joining or commenting must stay optional and separate (Devvit review rules).
   - `tests/`: unit tests. `fakeKv.ts` is an in-memory Redis for server tests.
 - `/src/client`: **Frontend Code**. This is executed inside of an iFrame on reddit.com
@@ -23,14 +27,23 @@ You are writing a Devvit web application that will be executed on Reddit.com.
   - Entrypoints:
     - `game.html`: The main React entry point (Expanded View).
     - `splash.html`: The initial React entry point (Inline View). This will be shown in the reddit.com feed. Please keep it fast and keep heavy dependencies inside of `game.html`
-- `/src/shared`: **Shared Code**. Code to share between the client and server: Memory and Zen's rules (`game.ts`), melodies (`melody.ts`), Tuning's rules (`tuning.ts`) and pitch maths (`pitch.ts`), puzzle dates (`daily.ts`), streaks (`streak.ts`). Keep it pure (no Devvit or browser imports).
+- `/src/shared`: **Shared Code**. Code to share between the client and server: Memory and Zen's rules (`game.ts`), melodies (`melody.ts`), Tuning's rules (`tuning.ts`) and pitch maths (`pitch.ts`), puzzle dates (`daily.ts`), streaks (`streak.ts`), leaderboard order (`ranking.ts`), what a finished game suggests next (`nextStep.ts`), when to send reminders (`reminders.ts`). Keep it pure (no Devvit or browser imports).
 
 ## The two daily games
 
 - A `Mode` is `'memory'` or `'tuning'`. Both share one post, one puzzle number, the streak and lifetime points. Attempts, results and leaderboards are kept per mode (see `keys` in `store.ts`).
 - Each game is worth up to 2,000 points, so keep their top scores equal.
+- Leaderboards rank by points, then time. Both are packed into one Redis score, so read them with `readRankScore`.
+- A shared score line must never give the puzzle away: no instrument, tuning, key or notes.
+- A finished game has one main (orange) button, chosen by `nextStep`. Keep every other button on that screen quiet.
+- Practice (`PracticeMemory`, `PracticeTuning`) runs in the browser and never calls the server.
 - Tuning measures error in cents, never Hz, so every string is equally fair. The server keeps its clock.
 - `components/Instrument.tsx` draws the instruments as hand-written SVG. Keep them flat: one colour, one highlight and one shadow per part.
+
+## Wording
+
+- Write like you'd say it to a friend: short sentences, plain words, contractions. Say what to do, not how the app works.
+- "Practise" is the verb, "practice" the noun (Australian spelling).
 
 ## Policies and licences
 

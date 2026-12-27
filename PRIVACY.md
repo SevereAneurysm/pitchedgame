@@ -1,52 +1,56 @@
 # Pitched privacy policy
 
-Last updated: 25 December 2026
+Last updated: 27 December 2026
 
-Pitched is a free game that runs inside Reddit. It is made by an independent developer (SevereAneurysm on GitHub), called "we" here. It is not made or endorsed by Reddit.
+Pitched is a free game that runs inside Reddit. It's made by an independent developer (SevereAneurysm on GitHub), called "we" here. Reddit didn't make it and doesn't endorse it.
 
 ## The short version
 
-- We store what the game needs to keep your scores, streaks and settings, and nothing else.
+- We only store what the game needs to keep your scores, streaks and settings.
 - We don't sell or share your data, show ads, track you, or use your data to train AI.
-- Opening a Pitched post doesn't store anything about you. Playing, changing your settings or using the Join button does.
+- Just opening a Pitched post doesn't store anything about you. Playing does, and so does changing your settings, turning on reminders or using the Join button.
 
 ## What we store
 
 Everything is linked to your Reddit user ID and kept separately for each subreddit you play in.
 
-- **Your profile in the game:** your settings, lifetime points, games played, streaks, the last puzzle you played, your best Zen run, and whether you used the Join button.
-- **Each Memory puzzle:** the keys you pressed, your marks, points and accuracy, the settings you used, and whether you shared the result.
+- **Your profile in the game:** your settings, lifetime points, games played, streaks, which puzzles you last played, your best Zen run, and whether you used the Join button.
+- **Each Memory puzzle:** the keys you pressed, how long you took, your marks, points and accuracy, the settings you used, and whether you shared the result.
 - **Each Tuning puzzle:** when you started, how long you took, where you left each string, your marks and points, whether you used hard mode, and whether you shared the result.
-- **Leaderboards:** your scores.
-- **A Zen run in progress:** your score, lives and settings.
-- **Account checks:** the last time you used the game, or that we confirmed your Reddit account still exists.
+- **Leaderboards:** your scores, and your times for the daily games.
+- **Your last Zen run:** your score, lives, settings and the marks for your last phrase.
+- **Reminders, if you turn them on:** the hour to send yours, and the last day we sent one. Reddit also keeps a record that you want them.
+- **Account checks:** the last time you used the game, or that we checked your Reddit account still exists.
 - **Your username:** looked up from Reddit to show on leaderboards.
 
-Your browser or app also remembers that you've seen the "How to play" screen, and how far you've turned each peg while you're tuning. That stays on your device.
+If you play without logging in, we keep the same things about that day's games and your Zen run, but not a profile, leaderboard scores or a username. They're stored under a scrambled version of an ID that Reddit gives your browser or app. If Reddit doesn't give one, your browser makes a random ID instead. We can't tell who you are from either. If you then log in, that day's games move to your account.
+
+Your browser or app also remembers that you've seen the "How to play" screen, how far you've turned each peg while you're tuning, and that random ID if it made one. This stays on your device.
 
 If something goes wrong, the game logs the error so we can fix it.
 
 ## What we don't store
 
 - Your email address, password or location. We never see them.
-- The words you add when you share a result. They go straight to Reddit as your comment, and Pitched doesn't keep a copy.
+- The message you add when you share a score. It goes straight to Reddit as your comment, and we don't keep a copy.
 
 ## Who can see it
 
-- Anyone who opens a Pitched post can see that subreddit's leaderboards, which show the top 10 usernames and scores.
+- Anyone who opens a Pitched post can see that subreddit's leaderboards, which show the top 10 usernames, scores and times.
 - Reddit hosts the game and its data, possibly outside your country. Reddit handles its own data under its own privacy policy: https://www.reddit.com/policies/privacy-policy
 
 ## How long we keep it
 
 - Puzzle results and daily leaderboards: 30 days.
 - Unfinished puzzles: 2 days.
-- Zen runs in progress and saved usernames: 1 day.
-- Your profile in the game, all-time and Zen leaderboard scores, and account checks: until your data is deleted.
+- Games played without logging in: 2 days at most, or until you log in.
+- Zen runs and saved usernames: 1 day.
+- Your profile in the game, reminders, all-time and Zen leaderboard scores, and account checks: until your data is deleted.
 
 ## Deleting your data
 
-- If you delete your Reddit account, Pitched regularly checks for deleted accounts and removes everything linked to yours.
-- You can also ask us to delete your data, or to tell you what we hold, without deleting your account. Message the moderators of r/PitchedGame from the account you played with, and say which subreddits you played in.
+- If you delete your Reddit account, Pitched will notice and remove everything linked to it. It checks for deleted accounts regularly.
+- You can also ask us to delete your data, or to tell you what we have, without deleting your account. Message the moderators of r/PitchedGame from the account you played with, and say which subreddits you played in.
 - Comments you shared belong to your Reddit account. You can delete them on Reddit like any other comment.
 
 ## Your rights
@@ -59,4 +63,4 @@ Pitched is not for anyone under 13, or under the minimum age for Reddit in your 
 
 ## Changes and contact
 
-If this policy changes, we'll update it here and change the date at the top. For any question, message the moderators of r/PitchedGame.
+If this policy changes, we'll update it here and change the date at the top. If you have a question, message the moderators of r/PitchedGame.

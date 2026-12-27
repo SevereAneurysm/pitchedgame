@@ -31,13 +31,13 @@ const SWITCHES: {
   {
     key: 'sheet',
     title: 'Sheet music',
-    detail: 'The melody is written out as it plays.',
+    detail: 'The melody is written on a staff as it plays.',
     bonus: '+0.3x when off',
   },
   {
     key: 'names',
     title: 'Note names',
-    detail: 'Note names appear as the melody plays.',
+    detail: 'The name of each note shows up as it plays.',
     bonus: '+0.2x when off',
   },
 ];
@@ -61,12 +61,12 @@ export const SettingsPanel = ({
   return (
     <Sheet title="Settings" onClose={onClose}>
       <div className="flex items-baseline gap-2 mb-1">
-        <span className="display text-4xl" style={{ color: 'var(--lamp)' }}>
-          {mult.toFixed(1)}x
-        </span>
-        <span className="muted text-sm">score multiplier, up to 2.0x</span>
+        <span className="display text-4xl lamp">{mult.toFixed(1)}x</span>
+        <span className="muted text-sm">multiplier, up to 2.0x</span>
       </div>
-      <p className="muted text-sm mb-2">Turn aids off to earn more.</p>
+      <p className="muted text-sm mb-2">
+        Turn off the aids to earn more points.
+      </p>
       {locked && (
         <p
           className="text-sm mb-2 rounded-lg px-3 py-2"
@@ -131,7 +131,8 @@ export const SettingsPanel = ({
           </div>
         </div>
         <div className="muted text-sm">
-          Auto shows them with highlights or note names on. No effect on score.
+          Auto shows them when highlights or note names are on. They don’t
+          change your score.
         </div>
       </div>
     </Sheet>

@@ -38,11 +38,22 @@ const build = (): Tone.PolySynth => {
 const frequency = (midi: number): number =>
   Tone.Frequency(midi, 'midi').toFrequency();
 
-/** Browsers only allow sound after a tap, so call this from a tap or click. */
-export const unlockAudio = async (): Promise<void> => {
-  await Tone.start();
+/** Long enough for a phone to wake its speaker. After that, waiting won't help. */
+const WAKE_MS = 1500;
+
+/**
+ * Browsers only allow sound after a tap, so call this from a tap or click.
+ * Resolves with whether sound works now. It never hangs: a phone call, or another app holding the
+ * speaker, can leave the browser's own promise waiting for ever.
+ */
+export const unlockAudio = async (): Promise<boolean> => {
+  await Promise.race([
+    Tone.start().catch(() => undefined),
+    new Promise((resolve) => window.setTimeout(resolve, WAKE_MS)),
+  ]);
   Tone.getContext().lookAhead = 0.03;
   if (!synth) synth = build();
+  return Tone.getContext().state === 'running';
 };
 
 /** Plays one key right now (a key press). */

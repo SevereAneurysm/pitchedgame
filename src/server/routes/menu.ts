@@ -11,7 +11,7 @@ menu.post('/post-daily', async (c) => {
     const post = await ensureDailyPost(await postDeps(), undefined, true);
     if (!post) {
       return c.json<UiResponse>(
-        { showToast: 'Today’s Pitched is being posted. Refresh in a moment.' },
+        { showToast: 'Today’s Pitched is on its way. Refresh in a moment.' },
         200
       );
     }
@@ -19,7 +19,7 @@ menu.post('/post-daily', async (c) => {
       {
         showToast: post.created
           ? 'Posted today’s Pitched'
-          : 'Today’s Pitched is already posted',
+          : 'Today’s Pitched is already up',
         navigateTo: post.url,
       },
       200

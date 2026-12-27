@@ -1,10 +1,17 @@
 // Wires Pitched's server logic to the real Devvit clients.
 
-import { context, reddit, redis, settings } from '@devvit/web/server';
+import {
+  context,
+  notifications,
+  reddit,
+  redis,
+  settings,
+} from '@devvit/web/server';
 import { isT1, isT2, isT3 } from '@devvit/web/shared';
 import { parseLaunchDate, type Launch } from '../../shared/daily.ts';
 import { storesFrom } from './launch.ts';
 import { ensureScoreThread, type PostDeps } from './posts.ts';
+import type { SendReminders } from './reminders.ts';
 import type { AccountCheck } from './store.ts';
 
 /**
@@ -49,7 +56,7 @@ export const startScoreThread = async (postId: string): Promise<string> => {
   if (!isT3(postId)) throw new Error(`Not a post ID: ${postId}`);
   const comment = await reddit.submitComment({
     id: postId,
-    text: 'Scores go here. If you share your result without adding any words, Pitched posts it as a reply to this comment.',
+    text: 'How did you go today? Scores shared from the game show up under this comment.',
     runAs: 'APP',
   });
   try {
@@ -82,7 +89,7 @@ export const postDeps = async (): Promise<PostDeps> => {
   ]);
   if (launch !== undefined && !secret)
     console.warn(
-      'puzzleSecret isn’t set, so each subreddit gets different puzzles'
+      'puzzleSecret isn’t set, so every subreddit gets different puzzles'
     );
   return {
     kv: redis,
@@ -113,4 +120,45 @@ export const checkAccount = async (userId: string): Promise<AccountCheck> => {
     console.error('Account check failed', error);
     return 'unknown';
   }
+};
+
+/**
+ * Whether daily reminders are switched on (`npx devvit settings set reminders`).
+ * Leave it off until Reddit has approved Pitched for push notifications and its wording.
+ */
+export const remindersEnabled = async (): Promise<boolean> =>
+  (await settings.get<boolean>('reminders')) === true;
+
+/** Whether this player has notifications from Pitched on. A failed check reads as no. */
+export const isOptedIn = async (userId: string): Promise<boolean> => {
+  if (!isT2(userId)) return false;
+  try {
+    return await notifications.isOptedIn(userId);
+  } catch (error) {
+    console.error('Checking reminders failed', error);
+    return false;
+  }
+};
+
+/** Turns Pitched's notifications on or off for the player making this request. */
+export const setOptedIn = async (on: boolean): Promise<boolean> => {
+  const res = on
+    ? await notifications.optInCurrentUser()
+    : await notifications.optOutCurrentUser();
+  return res.success;
+};
+
+export const notify: SendReminders = async ({ title, body, recipients }) => {
+  const valid = recipients.flatMap(({ userId, link, data }) =>
+    isT2(userId) && isT3(link) ? [{ userId, link, data }] : []
+  );
+  if (valid.length === 0) return [];
+  const { errors } = await notifications.enqueue({
+    title,
+    body,
+    recipients: valid,
+  });
+  if (errors.length > 0)
+    console.error(`${errors.length} reminder(s) refused`, errors[0]);
+  return errors.flatMap((e) => (e.userId ? [e.userId] : []));
 };
