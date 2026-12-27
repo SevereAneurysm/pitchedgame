@@ -52,6 +52,9 @@ void test('the privacy policy gives the real storage times', () => {
     policy.includes(`daily leaderboards: ${PUZZLE_DATA_TTL / DAY} days`)
   );
   assert.ok(policy.includes(`Unfinished puzzles: ${ATTEMPT_TTL / DAY} days`));
+  assert.ok(
+    policy.includes(`without logging in: ${ATTEMPT_TTL / DAY} days at most`)
+  );
 });
 
 void test('reports go to the moderators of the support subreddit, on Reddit', () => {

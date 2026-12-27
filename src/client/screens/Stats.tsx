@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
 import type {
+  Board,
   LeaderboardEntry,
   LeaderboardResponse,
   UserStats,
 } from '../../shared/api';
 import { puzzleName } from '../../shared/daily';
+import { TOP_PLAYERS } from '../../shared/ranking';
 import { formatPoints } from '../../shared/game';
-import { errorText, request } from '../lib/api';
-
-type Board = 'memory' | 'tuning' | 'allTime' | 'zen';
+import { formatClock } from '../../shared/pitch';
+import { logIn } from '../lib/login';
+import { errorText, requestSafely } from '../lib/api';
 
 const BOARDS: { key: Board; label: string }[] = [
   { key: 'memory', label: 'Memory' },
@@ -29,15 +31,15 @@ export const Stats = ({
   const [board, setBoard] = useState<Board>('memory');
 
   useEffect(() => {
-    request<LeaderboardResponse>('/api/leaderboard')
+    requestSafely<LeaderboardResponse>('/api/leaderboard')
       .then(setData)
       .catch((e: unknown) => setError(errorText(e)));
   }, []);
 
-  const rows: LeaderboardEntry[] = data ? data[board] : [];
+  const rows: LeaderboardEntry[] = data ? data.boards[board] : [];
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 pt-3 pb-6">
+    <div className="flex-1 overflow-y-auto px-4 pt-3 pb-6 w-full">
       <h1 className="display text-2xl mb-3">Your stats</h1>
       {loggedIn ? (
         <div className="stat-grid mb-6">
@@ -48,7 +50,14 @@ export const Stats = ({
           <Stat value={String(stats.bestStreak)} label="Best streak" />
         </div>
       ) : (
-        <p className="muted mb-6">Log in to Reddit to keep stats.</p>
+        <div className="panel mb-6 flex items-center justify-between gap-3">
+          <p className="muted text-sm">
+            Log in to keep a streak and get on the leaderboard.
+          </p>
+          <button type="button" className="btn btn-primary" onClick={logIn}>
+            Log in
+          </button>
+        </div>
       )}
 
       <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
@@ -71,28 +80,37 @@ export const Stats = ({
       {(board === 'memory' || board === 'tuning') && data && (
         <p className="muted text-sm mb-1">
           {data.players[board] === 1
-            ? '1 player'
-            : `${data.players[board]} players`}{' '}
-          on {puzzleName(data.number)} so far.
+            ? '1 player has'
+            : `${formatPoints(data.players[board])} players have`}{' '}
+          finished {puzzleName(data.number)}. If it’s a tie, the faster one
+          wins.
         </p>
       )}
       {data && data.number === null && (
         <p className="muted text-sm mb-1">
-          Preview scores don’t count. Everyone starts from zero on launch day.
+          This is a preview, so everyone goes back to zero on launch day.
         </p>
       )}
-      {error && <p style={{ color: 'var(--red)' }}>{error}</p>}
+      {error && <p className="error">{error}</p>}
       {!data && !error && <p className="muted">Loading…</p>}
       {data && rows.length === 0 && (
-        <p className="muted py-3">No scores yet. Yours could be the first.</p>
+        <p className="muted py-3">Nobody’s here yet. Be the first!</p>
       )}
       <ol>
         {rows.map((row) => (
-          <li key={row.rank} className="board-row" data-me={row.me}>
+          <li
+            key={row.rank}
+            className="board-row"
+            data-me={row.me}
+            data-below={row.rank > TOP_PLAYERS}
+          >
             <span className="muted">{row.rank}</span>
             <span className="truncate">u/{row.username}</span>
             <span className="font-semibold tabular-nums">
               {formatPoints(row.score)}
+            </span>
+            <span className="muted text-right tabular-nums">
+              {row.seconds === null ? '' : formatClock(row.seconds)}
             </span>
           </li>
         ))}

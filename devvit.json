@@ -39,7 +39,7 @@
     "items": [
       {
         "label": "Post today's Pitched",
-        "description": "Posts today's puzzle now, or opens it if it's already up",
+        "description": "Posts today's puzzle, or opens it if it's already up",
         "location": "subreddit",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/post-daily"
@@ -51,21 +51,27 @@
       "launchDate": {
         "type": "string",
         "label": "Launch date",
-        "helpText": "The day of Pitched #1 in UTC, like 2027-01-05. Until then Pitched is a preview and scores don't count. Don't change it after launch.",
+        "helpText": "The day of Pitched #1 in UTC, like 2027-01-05. Before that it's a preview and scores don't count. Don't change it after launch.",
         "placeholder": "2027-01-05"
       },
       "puzzleSecret": {
         "type": "string",
         "label": "Puzzle secret",
-        "helpText": "A long random text that puzzles are made from, so every subreddit gets the same ones. Set it before launch and don't change it after.",
+        "helpText": "Some long, random text. Puzzles are made from it, so every subreddit gets the same ones. Set it before launch and don't change it after.",
         "isSecret": true
+      },
+      "reminders": {
+        "type": "boolean",
+        "label": "Daily reminders",
+        "helpText": "Lets players ask for a daily reminder to keep their streak. Only turn this on once Reddit has approved Pitched for push notifications, and the wording too.",
+        "defaultValue": false
       }
     },
     "subreddit": {
       "pinDaily": {
         "type": "boolean",
         "label": "Pin the daily post",
-        "helpText": "Pins each new Pitched and unpins the one before it. Your other pinned posts are left alone.",
+        "helpText": "Pins each new Pitched and unpins the last one. Your other pinned posts stay as they are.",
         "defaultValue": true
       }
     }
@@ -73,13 +79,18 @@
   "triggers": {
     "onAppInstall": "/internal/triggers/on-app-install",
     "onAppUpgrade": "/internal/triggers/on-app-upgrade",
-    "onPostDelete": "/internal/triggers/on-post-delete"
+    "onPostDelete": "/internal/triggers/on-post-delete",
+    "onCommentDelete": "/internal/triggers/on-comment-delete"
   },
   "scheduler": {
     "tasks": {
       "daily-post": {
         "endpoint": "/internal/scheduler/daily-post",
-        "cron": "0 * * * *"
+        "cron": "*/10 * * * *"
+      },
+      "reminders": {
+        "endpoint": "/internal/scheduler/reminders",
+        "cron": "15 * * * *"
       }
     }
   },

@@ -14,6 +14,7 @@ import {
   shiftCents,
   tuningMark,
 } from '../../shared/pitch.ts';
+import { readRankScore } from '../../shared/ranking.ts';
 import {
   cleanTuningSettings,
   fullSpeedSeconds,
@@ -189,7 +190,7 @@ void test('titles name the tuning only when it is not the usual one', () => {
   const [standard, dropD] = bass.tunings;
   assert.ok(standard && dropD);
   assert.equal(tuningTitle(bass, standard), 'Bass guitar');
-  assert.equal(tuningTitle(bass, dropD), 'Bass guitar in Drop D');
+  assert.equal(tuningTitle(bass, dropD), 'Bass guitar (Drop D)');
 });
 
 void test('puzzles: the same for everyone, always clearly out of tune, all instruments come up', () => {
@@ -338,17 +339,17 @@ void test('yesterday can be finished but not started; older puzzles are closed',
   assert.equal(missed.status, 'missed');
 });
 
-void test('percentile: the share of other players you beat', async () => {
+void test('standing: your place among everyone who has finished', async () => {
   const kv = createFakeKv();
   const first = await playTuning(kv, { ...ctx, userId: 't2_a' }, 80);
-  assert.equal(done(first.tuning).percentile, null);
+  assert.deepEqual(done(first.tuning).standing, { rank: 1, players: 1 });
   await playTuning(kv, { ...ctx, userId: 't2_b' }, 20);
   await playTuning(kv, { ...ctx, userId: 't2_c' }, 0);
-  const of = async (id: string) =>
-    done(await tuningState(kv, TODAY, TODAY, id)).percentile;
+  const rank = async (id: string) =>
+    done(await tuningState(kv, TODAY, TODAY, id)).standing?.rank;
   assert.deepEqual(
-    [await of('t2_a'), await of('t2_b'), await of('t2_c')],
-    [0, 0.5, 1]
+    [await rank('t2_a'), await rank('t2_b'), await rank('t2_c')],
+    [3, 2, 1]
   );
 });
 
@@ -377,8 +378,8 @@ void test('both games add up, and either one keeps the streak', async () => {
   await playMemory(kv);
   await playTuning(kv);
   const stats = await getStats(kv, USER, TODAY);
-  const memoryPoints = await kv.zScore(keys.dayScores(TODAY, 'memory'), USER);
-  assert.equal(stats.points, (memoryPoints ?? 0) + 1000);
+  const row = await kv.zScore(keys.dayScores(TODAY, 'memory'), USER);
+  assert.equal(stats.points, readRankScore(row ?? 0).points + 1000);
   assert.equal(await kv.zScore(keys.lifetime(), USER), stats.points);
   assert.equal(stats.played, 2);
   assert.equal(stats.streak, 1, 'two games on one day are one day');
@@ -404,28 +405,26 @@ void test('comments: each game is shared separately, once, after it is finished'
   assert.equal((await share('memory', 'My words')).ok, true);
   assert.equal((await share('tuning', 'again')).ok, false);
   assert.equal(posted.length, 2);
-  assert.match(posted[0]?.text ?? '', /^\^\(Pitched #12 \| Tuning: /);
+  assert.match(posted[0]?.text ?? '', /^\^\(Pitched #12 \| Tuning \| /);
   assert.equal(posted[0]?.scoreOnly, true);
   assert.match(posted[1]?.text ?? '', /^My words\n\n\^\(Pitched #12 \| Memory/);
   assert.equal(posted[1]?.scoreOnly, false);
 });
 
-void test('the result line shows the score, never where the strings started', () => {
+void test('the result line shows the score, and gives nothing away', () => {
   const settings = { hard: true };
   const line = tuningResultLine({
     number: 12,
-    tuning: 'Viola',
     settings,
     grade: gradeTuning([0, 8, -20, 60], 52, settings),
   });
   assert.match(
     line,
-    /^Pitched #12 \| Tuning: Viola \| Score: [\d,]+\/2,000 \| Average: 22¢ off \| Time: 0:52 \| Hard mode on \| 🎯🟩🟨🟥$/u
+    /^Pitched #12 \| Tuning \| Score: [\d,]+\/2,000 \| Average: 22¢ off \| Time: 0:52 \| Hard mode on \| 🎯🟩🟨🟥$/u
   );
   assert.ok(
     tuningResultLine({
       number: null,
-      tuning: 'Viola',
       settings,
       grade: gradeTuning([0, 0, 0, 0], 1, settings),
     }).startsWith('Pitched preview')

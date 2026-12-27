@@ -134,7 +134,8 @@ export const Keyboard = ({
             onKeyDown={(event) => {
               if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
-                press(key.midi);
+                // Holding the key down is one press, not a run of them.
+                if (!event.repeat) press(key.midi);
               }
             }}
           >

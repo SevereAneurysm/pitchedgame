@@ -6,17 +6,26 @@
 //
 // What is stored:
 // - per user (by Reddit user ID): lifetime points, games played, streaks, best Zen score, settings for
-//   each game, and whether they joined the subreddit with Pitched's Join button
+//   each game, whether they joined the subreddit with Pitched's Join button, and the last day they
+//   were sent a reminder
+// - who asked for a reminder here, and at what hour (see reminders.ts)
 // - per puzzle and game: each player's attempt and result, and that day's leaderboard (deleted after
 //   30 days)
 // - leaderboards of user IDs (usernames are looked up live from Reddit and cached for a day)
 // - a Zen run in progress (deleted after a day)
+// - what logged-out players do, under an ID that isn't their name (2 days at most; see guests.ts)
 // When Reddit says a user no longer exists, all of their data is removed (see forgetUser).
 
 import { randomUUID } from 'node:crypto';
 import type { Kv } from './kv.ts';
-import type { Mode, UserStats } from '../../shared/api.ts';
-import { currentStreak, nextStreak } from '../../shared/streak.ts';
+import { withLock } from './lock.ts';
+import type { Mode, Standing, UserStats } from '../../shared/api.ts';
+import { rankScore } from '../../shared/ranking.ts';
+import {
+  currentStreak,
+  nextStreak,
+  type StreakState,
+} from '../../shared/streak.ts';
 import {
   cleanSettings,
   DEFAULT_SETTINGS,
@@ -51,6 +60,8 @@ export const keys = {
   zenBoard: () => 'lb:zen',
   zenRun: (userId: string) => `zen:${userId}`,
   name: (userId: string) => `name:${userId}`,
+  /** Who asked for a daily reminder in this subreddit; score = the hour to send it (UTC). */
+  reminders: () => 'reminders',
   /** Every user Pitched holds data for; score = when we last knew the account existed (ms). */
   users: () => 'users',
 };
@@ -90,10 +101,17 @@ const noteUser = async (kv: Kv, userId: string): Promise<void> => {
   await kv.zAdd(keys.users(), { member: userId, score: Date.now() });
 };
 
-const toInt = (value: string | undefined): number => {
+export const toInt = (value: string | undefined): number => {
   const n = Number.parseInt(value ?? '', 10);
   return Number.isFinite(n) ? n : 0;
 };
+
+/** The streak on a user record. */
+export const readStreak = (data: Record<string, string>): StreakState => ({
+  lastDay: toInt(data.lastDay),
+  streak: toInt(data.streak),
+  bestStreak: toInt(data.bestStreak),
+});
 
 export const getStats = async (
   kv: Kv,
@@ -101,18 +119,10 @@ export const getStats = async (
   today: number
 ): Promise<UserStats> => {
   const data = await kv.hGetAll(keys.user(userId));
-  const streak = currentStreak(
-    {
-      lastDay: toInt(data.lastDay),
-      streak: toInt(data.streak),
-      bestStreak: toInt(data.bestStreak),
-    },
-    today
-  );
   return {
     points: toInt(data.points),
     played: toInt(data.played),
-    streak,
+    streak: currentStreak(readStreak(data), today),
     bestStreak: toInt(data.bestStreak),
     zenBest: toInt(data.zenBest),
   };
@@ -177,56 +187,67 @@ export const hasJoined = async (
 ): Promise<boolean> =>
   (await kv.hGet(keys.user(userId), joinedField(subredditId))) !== undefined;
 
-/** Records a finished daily game: lifetime points, streak, and leaderboards. */
+/**
+ * Counts a finished daily game: lifetime points, streak and leaderboards.
+ * Each game counts once, however often this is called, so a request that failed halfway can
+ * simply be sent again. (`counted` on the user record lists the games already counted.)
+ */
 export const recordGame = async (
   kv: Kv,
   userId: string,
   mode: Mode,
   puzzle: number,
-  points: number
+  points: number,
+  /** How long it took. The faster player wins a tie. */
+  seconds?: number
 ): Promise<void> => {
   const userKey = keys.user(userId);
-  await noteUser(kv, userId);
-  const data = await kv.hGetAll(userKey);
-  const next = nextStreak(
-    {
-      lastDay: toInt(data.lastDay),
-      streak: toInt(data.streak),
-      bestStreak: toInt(data.bestStreak),
-    },
-    puzzle
-  );
-  await kv.hSet(userKey, {
-    lastDay: String(next.lastDay),
-    streak: String(next.streak),
-    bestStreak: String(next.bestStreak),
+  // Both games can finish at once (two tabs), and they share this record.
+  const total = await withLock(kv, `${userKey}:lock`, async () => {
+    await noteUser(kv, userId);
+    const data = await kv.hGetAll(userKey);
+    const counted = (data.counted ?? '').split(',');
+    const game = `${mode}:${puzzle}`;
+    if (counted.includes(game)) return toInt(data.points);
+    const sum = toInt(data.points) + points;
+    const next = nextStreak(readStreak(data), puzzle);
+    // One write, so it all counts or none of it does.
+    await kv.hSet(userKey, {
+      points: String(sum),
+      played: String(toInt(data.played) + 1),
+      lastDay: String(next.lastDay),
+      streak: String(next.streak),
+      bestStreak: String(next.bestStreak),
+      // Only today's and yesterday's games can still finish.
+      counted: [
+        game,
+        ...counted.filter((g) => Number(g.split(':')[1]) >= puzzle - 1),
+      ].join(','),
+    });
+    return sum;
   });
-  const total = await kv.hIncrBy(userKey, 'points', points);
-  await kv.hIncrBy(userKey, 'played', 1);
+  if (total === undefined) throw new Error('This player is busy elsewhere');
   await kv.zAdd(keys.lifetime(), { member: userId, score: total });
   const dayKey = keys.dayScores(puzzle, mode);
-  await kv.zAdd(dayKey, { member: userId, score: points });
+  await kv.zAdd(dayKey, { member: userId, score: rankScore(points, seconds) });
   await kv.expire(dayKey, PUZZLE_DATA_TTL);
 };
 
-/**
- * The share of the other players of this game that `points` beats (0..1),
- * or null if nobody else has finished it yet.
- */
-export const percentileFor = async (
+/** A player's place on a daily leaderboard, or null if they aren't on it (logged out). */
+export const standingFor = async (
   kv: Kv,
   puzzle: number,
   mode: Mode,
-  points: number
-): Promise<number | null> => {
+  userId: string
+): Promise<Standing | null> => {
   const key = keys.dayScores(puzzle, mode);
-  const players = await kv.zCard(key);
-  if (players < 2) return null;
-  const below =
-    points > 0
-      ? (await kv.zRange(key, 0, points - 1, { by: 'score' })).length
-      : 0;
-  return Math.min(1, below / (players - 1));
+  const [below, players] = await Promise.all([
+    kv.zRank(key, userId),
+    kv.zCard(key),
+  ]);
+  return below === undefined
+    ? null
+    : { rank: Math.max(1, players - below), players };
 };
 
 /** Saves a Zen score if it beats the player's best. Returns the best. */
@@ -323,6 +344,7 @@ export const forgetUser = async (
   await kv.zRem(keys.lifetime(), [userId]);
   await kv.zRem(keys.zenBoard(), [userId]);
   await kv.zRem(keys.users(), [userId]);
+  await kv.zRem(keys.reminders(), [userId]);
   // Per-puzzle data expires after 30 days anyway; remove it now.
   for (let puzzle = today - 30; puzzle <= today; puzzle++) {
     for (const mode of MODES) {
@@ -341,7 +363,7 @@ export type AccountCheck = 'exists' | 'gone' | 'unknown';
 /**
  * Checks the accounts we haven't checked for longest (at most `batch`, and only ones
  * not seen for a day) and wipes any that Reddit no longer knows.
- * Runs from the hourly scheduler. Returns how many users were wiped.
+ * Runs from the scheduler. Returns how many users were wiped.
  */
 export const sweepUsers = async (
   kv: Kv,
@@ -360,6 +382,10 @@ export const sweepUsers = async (
       wiped++;
     } else if (check === 'exists') {
       await noteUser(kv, userId);
+    } else {
+      // The lookup failed. Still due, but behind the others, so accounts that keep failing
+      // can't hold up the rest.
+      await kv.zAdd(keys.users(), { member: userId, score: dayAgo });
     }
   }
   return wiped;

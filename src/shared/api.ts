@@ -24,6 +24,9 @@ export type UserStats = {
   zenBest: number;
 };
 
+/** A player's place on a puzzle's leaderboard, out of everyone who has finished it. */
+export type Standing = { rank: number; players: number };
+
 export type MemoryResult = {
   puzzle: number;
   played: number[];
@@ -32,6 +35,8 @@ export type MemoryResult = {
   accuracy: number;
   multiplier: number;
   settings: Settings;
+  /** From the end of listening to the last note. Missing on results from before it was kept. */
+  seconds?: number;
   commented: boolean;
 };
 
@@ -42,14 +47,20 @@ export type MemoryState =
   | { status: 'listening'; settings: Settings; listens: number; melody: Melody }
   /** Listening is over; every key press now counts. */
   | { status: 'playing'; settings: Settings; melody: Melody; played: number[] }
-  | { status: 'done'; result: MemoryResult; melody: Melody }
+  | {
+      status: 'done';
+      result: MemoryResult;
+      melody: Melody;
+      /** Null for logged-out players, who aren't on the leaderboard. */
+      standing: Standing | null;
+    }
   /** An earlier puzzle that this player didn't play. */
   | { status: 'missed'; melody: Melody };
 
 export type TuningResult = {
   puzzle: number;
   instrument: InstrumentId;
-  /** e.g. "Viola", or "Bass guitar in Drop D". */
+  /** e.g. "Viola", or "Bass guitar (Drop D)". */
   tuning: string;
   settings: TuningSettings;
   grade: TuningGrade;
@@ -70,8 +81,8 @@ export type TuningState =
       status: 'done';
       result: TuningResult;
       puzzle: TuningPuzzle;
-      /** Share of the other players today that this score beats (0..1), when there are any. */
-      percentile: number | null;
+      /** Null for logged-out players, who aren't on the leaderboard. */
+      standing: Standing | null;
     }
   /** An earlier puzzle that this player didn't play. */
   | { status: 'missed'; puzzle: TuningPuzzle };
@@ -86,11 +97,22 @@ export type InitResponse = {
   today: number;
   /** Link to today's post, when this post is an older puzzle. */
   todayUrl: string | null;
+  /** How long until the next puzzle, by the server's clock. */
+  nextInMs: number;
   loggedIn: boolean;
+  /** Logged out, and Reddit didn't say which visitor this is: the browser needs an ID of its own. */
+  needsGuestId: boolean;
+  /** How many games just moved to this account because they were played before logging in. */
+  kept: number;
   /** The subreddit this post is in, without the r/. */
   subreddit: string;
   /** Whether the player has already joined it with Pitched's Join button. */
   joined: boolean;
+  /**
+   * Daily reminders. Not `available` to logged-out players, or until Reddit approves Pitched for
+   * push notifications (the `reminders` app setting).
+   */
+  reminders: { available: boolean; on: boolean };
   /** For Memory and Zen. */
   settings: Settings;
   tuningSettings: TuningSettings;
@@ -100,6 +122,8 @@ export type InitResponse = {
 };
 
 export type MemoryStateResponse = { memory: MemoryState };
+/** `id` is new for each listen, so a listen sent twice (a retry) only uses up one. */
+export type ListenRequest = { id: string };
 export type ListenResponse = { listens: number };
 export type PressResponse = { saved: number };
 
@@ -124,18 +148,19 @@ export type LeaderboardEntry = {
   rank: number;
   username: string;
   score: number;
+  /** On the daily leaderboards, where the faster player wins a tie. */
+  seconds: number | null;
   me: boolean;
 };
+export type Board = 'memory' | 'tuning' | 'allTime' | 'zen';
 export type LeaderboardResponse = {
   puzzle: number;
   /** "Pitched #number", or null before launch (a preview). */
   number: number | null;
   /** How many have finished each of this puzzle's games. */
   players: Record<Mode, number>;
-  memory: LeaderboardEntry[];
-  tuning: LeaderboardEntry[];
-  allTime: LeaderboardEntry[];
-  zen: LeaderboardEntry[];
+  /** The top 10, then the player's own place if it's further down. */
+  boards: Record<Board, LeaderboardEntry[]>;
 };
 
 export type ZenStartRequest = { settings: Settings };
@@ -162,3 +187,10 @@ export type ZenPhraseResponse = {
 };
 
 export type ErrorResponse = { status: 'error'; message: string };
+
+export type RemindersRequest = {
+  on: boolean;
+  /** When to send it, in UTC (see shared/reminders.ts). */
+  hour: number;
+};
+export type RemindersResponse = { on: boolean };

@@ -56,6 +56,19 @@ export const createFakeKv = (options: FakeKvOptions = {}): FakeKv => {
     return value;
   };
 
+  /** Lowest score first, and by name when scores are level, like Redis. */
+  const sorted = (key: string): { member: string; score: number }[] => {
+    const entry = live(key);
+    if (entry?.kind !== 'zset') return [];
+    return [...entry.value.entries()]
+      .map(([member, score]) => ({ member, score }))
+      .sort(
+        (a, b) =>
+          a.score - b.score ||
+          (a.member < b.member ? -1 : a.member > b.member ? 1 : 0)
+      );
+  };
+
   return {
     async get(key) {
       await tick();
@@ -161,6 +174,11 @@ export const createFakeKv = (options: FakeKvOptions = {}): FakeKv => {
       const entry = live(key);
       return entry?.kind === 'zset' ? entry.value.get(member) : undefined;
     },
+    async zRank(key, member) {
+      await tick();
+      const at = sorted(key).findIndex((r) => r.member === member);
+      return at < 0 ? undefined : at;
+    },
     async zCard(key) {
       await tick();
       const entry = live(key);
@@ -168,14 +186,15 @@ export const createFakeKv = (options: FakeKvOptions = {}): FakeKv => {
     },
     async zRange(key, start, stop, options) {
       await tick();
-      const entry = live(key);
-      if (entry?.kind !== 'zset') return [];
-      const rows = [...entry.value.entries()]
-        .map(([member, score]) => ({ member, score }))
-        .sort((a, b) => a.score - b.score || a.member.localeCompare(b.member));
+      const rows = sorted(key);
+      if (options?.by === 'score') {
+        // Like Devvit: by score, 1,000 rows at most unless asked for more.
+        const { offset, count } = options.limit ?? { offset: 0, count: 1000 };
+        return rows
+          .filter((r) => r.score >= start && r.score <= stop)
+          .slice(offset, offset + count);
+      }
       if (options?.reverse) rows.reverse();
-      if (options?.by === 'score')
-        return rows.filter((r) => r.score >= start && r.score <= stop);
       const end = stop < 0 ? rows.length + stop : stop;
       return rows.slice(start, end + 1);
     },

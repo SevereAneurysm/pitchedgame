@@ -15,7 +15,8 @@ import { formatPoints } from '../shared/game';
 import { puzzleDateLabel } from '../shared/daily';
 import type { TuningMark } from '../shared/pitch';
 import { Slots } from './components/bits';
-import { request } from './lib/api';
+import { requestSafely, toast } from './lib/api';
+import { KEPT_MESSAGE, makeGuestId } from './lib/guest';
 
 // The little keyboard in the feed: one octave, with a short tune lighting up once.
 const WHITE = 8;
@@ -72,7 +73,7 @@ const GameLine = ({
         <span className="tabular-nums">{formatPoints(points)}</span>
       </span>
     ) : (
-      <span className="muted">{started ? 'Started' : 'Not played'}</span>
+      <span className="muted">{started ? 'Started' : 'Not yet'}</span>
     )}
   </div>
 );
@@ -82,16 +83,34 @@ export const Splash = () => {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    request<InitResponse>('/api/init')
-      .then(setData)
-      .catch(() => setFailed(true));
+    let last = 0;
+    const load = () => {
+      // Once when it appears, then whenever the player comes back from the game.
+      if (document.hidden || Date.now() - last < 2000) return;
+      last = Date.now();
+      requestSafely<InitResponse>('/api/init')
+        .then((d) => {
+          if (d.needsGuestId) makeGuestId();
+          if (d.kept > 0) toast(KEPT_MESSAGE);
+          setData(d);
+          setFailed(false);
+        })
+        .catch(() => setFailed(true));
+    };
+    load();
+    window.addEventListener('focus', load);
+    document.addEventListener('visibilitychange', load);
+    return () => {
+      window.removeEventListener('focus', load);
+      document.removeEventListener('visibilitychange', load);
+    };
   }, []);
 
   const open = (event: MouseEvent) =>
     requestExpandedMode(event.nativeEvent, 'game');
 
   let status: ReactNode =
-    'Play back a melody from memory, then tune a mystery instrument by ear.';
+    'Play a melody back from memory, then tune a mystery instrument by ear.';
   let action = 'Play';
   let onAction: (event: MouseEvent) => void = open;
 
@@ -123,15 +142,18 @@ export const Splash = () => {
           ? 'Play Memory'
           : tuning.status === 'new'
             ? 'Play Tuning'
-            : 'See your results';
+            : 'See how you did';
     } else if (memory.status === 'missed') {
-      status = 'This puzzle has ended.';
       if (todayUrl) {
+        status = 'This one’s over, but there’s a new one today!';
         action = 'Play today’s Pitched';
         onAction = () => navigateTo(todayUrl);
       } else {
-        action = 'Hear the answers';
+        status = 'This one’s over, but you can still play it for practice.';
+        action = 'Have a go';
       }
+    } else if (data.stats.streak > 0) {
+      status = `You’re on a ${data.stats.streak}-day streak. Play today’s to keep it going!`;
     }
   }
 
@@ -150,7 +172,7 @@ export const Splash = () => {
       </div>
       <MiniKeys />
       <div className="text-[0.95rem] max-w-xs" style={{ minHeight: '2.6em' }}>
-        {failed ? 'Open the game to play.' : status}
+        {failed ? 'Tap Play to open the game.' : status}
       </div>
       <button type="button" className="btn btn-primary" onClick={onAction}>
         {action}
