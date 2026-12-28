@@ -13,8 +13,9 @@ import { HowToPlay, type HelpAction } from './components/HowToPlay';
 import { SettingsPanel } from './components/SettingsPanel';
 import { EndCard } from './components/EndCard';
 import { ReminderBell } from './components/ReminderButton';
-import { errorText, request, requestSafely, toast } from './lib/api';
+import { errorText, request, toast } from './lib/api';
 import { KEPT_MESSAGE, makeGuestId } from './lib/guest';
+import { askInit, earlyInit } from './lib/init';
 import { unlockAudio } from './lib/audio';
 import { unlockStrings } from './lib/strings';
 import { Memory } from './screens/Memory';
@@ -154,7 +155,7 @@ export const App = () => {
   );
 
   useEffect(() => {
-    requestSafely<InitResponse>('/api/init')
+    (earlyInit() ?? askInit())
       .then(open)
       .catch((e: unknown) => setLoadError(errorText(e)));
   }, [open]);
@@ -164,7 +165,7 @@ export const App = () => {
       if (loading.current) return;
       loading.current = true;
       lastLoad.current = Date.now();
-      requestSafely<InitResponse>('/api/init')
+      askInit()
         .then((data) => update(data, serverWins))
         .catch(() => undefined) // The game still works. It tries again later.
         .finally(() => {

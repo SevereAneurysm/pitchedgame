@@ -46,6 +46,7 @@ import {
   getSalt,
   getStats,
   keys,
+  parseJson,
   PUZZLE_DATA_TTL,
   readJson,
   recordGame,
@@ -182,6 +183,31 @@ export const puzzleIsOpen = (
   allowYesterday: boolean
 ): boolean => puzzle === today || (allowYesterday && puzzle === today - 1);
 
+/** What a player has saved for one game, and what its puzzle is made from, all read at once. */
+const readGame = async <R, A>(
+  kv: Kv,
+  puzzle: number,
+  mode: Mode,
+  userId: string | undefined,
+  isResultOf: (value: unknown) => value is R,
+  isAttemptOf: (value: unknown) => value is A
+): Promise<{ salt: string; result?: R; attempt?: A }> => {
+  const [salt, [result, attempt] = []] = await Promise.all([
+    getSalt(kv),
+    userId
+      ? kv.mGet([
+          keys.result(puzzle, mode, userId),
+          keys.attempt(puzzle, mode, userId),
+        ])
+      : undefined,
+  ]);
+  return {
+    salt,
+    result: parseJson(result, isResultOf),
+    attempt: parseJson(attempt, isAttemptOf),
+  };
+};
+
 // ---------- Memory ----------
 
 export const memoryState = async (
@@ -190,26 +216,24 @@ export const memoryState = async (
   today: number,
   userId: string | undefined
 ): Promise<MemoryState> => {
-  const melody = memoryMelody(await getSalt(kv), puzzle);
-  if (userId) {
-    const result = await readJson(
-      kv,
-      keys.result(puzzle, 'memory', userId),
-      isMemoryResult
-    );
-    if (result)
-      return {
-        status: 'done',
-        result,
-        melody,
-        standing: await standingFor(kv, puzzle, 'memory', userId),
-      };
-  }
+  const saved = await readGame(
+    kv,
+    puzzle,
+    'memory',
+    userId,
+    isMemoryResult,
+    isAttempt
+  );
+  const melody = memoryMelody(saved.salt, puzzle);
+  if (userId && saved.result)
+    return {
+      status: 'done',
+      result: saved.result,
+      melody,
+      standing: await standingFor(kv, puzzle, 'memory', userId),
+    };
   // An attempt started just before midnight UTC can still be finished afterwards.
-  const attempt =
-    userId && puzzle >= today - 1
-      ? await readJson(kv, keys.attempt(puzzle, 'memory', userId), isAttempt)
-      : undefined;
+  const attempt = puzzle >= today - 1 ? saved.attempt : undefined;
   if (attempt?.playing) {
     return {
       status: 'playing',
@@ -432,31 +456,24 @@ export const tuningState = async (
   userId: string | undefined,
   now: number = Date.now()
 ): Promise<TuningState> => {
-  const day = tuningPuzzle(await getSalt(kv), puzzle);
-  if (userId) {
-    const result = await readJson(
-      kv,
-      keys.result(puzzle, 'tuning', userId),
-      isTuningResult
-    );
-    if (result) {
-      return {
-        status: 'done',
-        result,
-        puzzle: day,
-        standing: await standingFor(kv, puzzle, 'tuning', userId),
-      };
-    }
-  }
+  const saved = await readGame(
+    kv,
+    puzzle,
+    'tuning',
+    userId,
+    isTuningResult,
+    isTuningAttempt
+  );
+  const day = tuningPuzzle(saved.salt, puzzle);
+  if (userId && saved.result)
+    return {
+      status: 'done',
+      result: saved.result,
+      puzzle: day,
+      standing: await standingFor(kv, puzzle, 'tuning', userId),
+    };
   // Like Memory, a game started just before midnight UTC can still be finished afterwards.
-  const attempt =
-    userId && puzzle >= today - 1
-      ? await readJson(
-          kv,
-          keys.attempt(puzzle, 'tuning', userId),
-          isTuningAttempt
-        )
-      : undefined;
+  const attempt = puzzle >= today - 1 ? saved.attempt : undefined;
   if (attempt) {
     return {
       status: 'playing',
