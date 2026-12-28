@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { KEYBOARD, WHITE_KEY_COUNT } from '../../shared/music';
 import type { Speller } from '../lib/spelling';
 
-export type KeyState = 'lit' | 'green' | 'yellow' | 'red';
+export type KeyState = 'lit' | 'pressed' | 'green' | 'yellow' | 'red';
 
 type KeyboardProps = {
   /** Keys the game is lighting up, by MIDI number. */
   lights?: ReadonlyMap<number, KeyState> | undefined;
   /** Show small note names on the keys. */
   labels: boolean;
+  /** Show which letter on a computer plays each key instead. */
+  computerKeys?: boolean;
   speller: Speller;
   /** A key marked with a dot (the guide note). */
   guide?: number | null;
@@ -37,12 +39,19 @@ const COMPUTER_KEYS: Record<string, number> = {
   p: 75,
   ';': 76,
 };
+const LETTERS = new Map(
+  Object.entries(COMPUTER_KEYS).map(([letter, midi]) => [
+    midi,
+    letter.toUpperCase(),
+  ])
+);
 
 const BLACK_WIDTH = 0.62; // as a share of a white key
 
 export const Keyboard = ({
   lights,
   labels,
+  computerKeys = false,
   speller,
   guide,
   enabled,
@@ -142,7 +151,12 @@ export const Keyboard = ({
             {guide === key.midi && (
               <span className="guide-dot" aria-hidden="true" />
             )}
-            {labels && (
+            {computerKeys && (
+              <span className="key-label" aria-hidden="true">
+                {LETTERS.get(key.midi)}
+              </span>
+            )}
+            {labels && !computerKeys && (
               <span className="key-label" aria-hidden="true">
                 {note.letter}
                 {note.accidental}

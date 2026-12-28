@@ -10,48 +10,33 @@ import {
 } from 'react';
 import { createRoot } from 'react-dom/client';
 import { navigateTo, requestExpandedMode } from '@devvit/web/client';
-import type { InitResponse, MemoryState, TuningState } from '../shared/api';
+import type {
+  InitResponse,
+  MemoryState,
+  Mode,
+  TuningState,
+} from '../shared/api';
 import { formatPoints } from '../shared/game';
 import { puzzleDateLabel } from '../shared/daily';
 import type { TuningMark } from '../shared/pitch';
 import { Slots } from './components/bits';
+import { FeedShow } from './components/FeedShow';
 import { requestSafely, toast } from './lib/api';
 import { KEPT_MESSAGE, makeGuestId } from './lib/guest';
 
-// The little keyboard in the feed: one octave, with a short tune lighting up once.
-const WHITE = 8;
-const BLACK_AFTER = [0, 1, 3, 4, 5];
-const TUNE = [0, 2, 4, 2, 5, 4];
-
-const MiniKeys = () => (
-  <div className="mini-keys" aria-hidden="true">
-    {Array.from({ length: WHITE }, (_, i) => {
-      const order = TUNE.indexOf(i);
-      return (
-        <span
-          key={i}
-          className="mini-white"
-          data-lit={order >= 0}
-          style={
-            order >= 0
-              ? { animationDelay: `${0.3 + order * 0.32}s` }
-              : undefined
-          }
-        />
-      );
-    })}
-    {BLACK_AFTER.map((i) => (
-      <span
-        key={i}
-        className="mini-black"
-        style={{ left: `calc(${((i + 1) * 100) / WHITE}% - 7.5px)` }}
-      />
-    ))}
-  </div>
-);
-
 const playing = (s: MemoryState | TuningState): boolean =>
   s.status === 'listening' || s.status === 'playing';
+
+const unfinished = (s: MemoryState | TuningState): boolean =>
+  s.status === 'new' || playing(s);
+
+/** The one game still to finish, or null when it's both or neither. */
+const onlyLeft = (data: InitResponse | null): Mode | null => {
+  if (!data) return null;
+  const memory = unfinished(data.memory);
+  if (memory === unfinished(data.tuning)) return null;
+  return memory ? 'memory' : 'tuning';
+};
 
 /** One daily game's line: its marks and points, or that it's still to play. */
 const GameLine = ({
@@ -170,7 +155,7 @@ export const Splash = () => {
           </span>
         )}
       </div>
-      <MiniKeys />
+      <FeedShow only={onlyLeft(data)} />
       <div className="text-[0.95rem] max-w-xs" style={{ minHeight: '2.6em' }}>
         {failed ? 'Tap Play to open the game.' : status}
       </div>
