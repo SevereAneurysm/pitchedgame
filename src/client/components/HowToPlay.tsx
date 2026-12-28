@@ -116,7 +116,7 @@ const MemoryNotes = () => (
       Turn off the aids for up to <strong className="lamp">2x</strong> points.
     </p>
     <p>One go a day. Finish either to keep your streak.</p>
-    <p className="muted">Want more? Zen mode is endless practice.</p>
+    <p className="muted">Want more? Try Zen mode.</p>
   </div>
 );
 
