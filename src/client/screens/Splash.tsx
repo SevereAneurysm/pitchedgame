@@ -29,17 +29,17 @@ const onlyLeft = (data: InitResponse | null): Mode | null => {
   return memory ? 'memory' : 'tuning';
 };
 
-/** One daily game's line: its marks and points, or that it's still to play. */
+/** One daily game's line: its marks and points, or how far they've got. */
 const GameLine = ({
   name,
   marks,
   points,
-  started,
+  status,
 }: {
   name: string;
   marks: readonly TuningMark[] | null;
   points: number;
-  started: boolean;
+  status: (MemoryState | TuningState)['status'];
 }) => (
   <div className="flex items-center justify-between gap-3">
     <span className="font-semibold">{name}</span>
@@ -49,7 +49,13 @@ const GameLine = ({
         <span className="tabular-nums">{formatPoints(points)}</span>
       </span>
     ) : (
-      <span className="muted">{started ? 'Started' : 'Not yet'}</span>
+      <span className="muted">
+        {status === 'new'
+          ? 'Not yet'
+          : status === 'deleted'
+            ? 'Deleted'
+            : 'Started'}
+      </span>
     )}
   </div>
 );
@@ -100,20 +106,22 @@ export const Splash = () => {
     const memoryDone = memory.status === 'done' ? memory.result : null;
     const tuningDone = tuning.status === 'done' ? tuning.result : null;
     const started = playing(memory) || playing(tuning);
-    if (memoryDone || tuningDone || started) {
+    const oneDeleted =
+      (memory.status === 'deleted') !== (tuning.status === 'deleted');
+    if (memoryDone || tuningDone || started || oneDeleted) {
       status = (
         <span className="flex flex-col gap-1.5" style={{ minWidth: 260 }}>
           <GameLine
             name="Memory"
             marks={memoryDone?.marks ?? null}
             points={memoryDone?.points ?? 0}
-            started={playing(memory)}
+            status={memory.status}
           />
           <GameLine
             name="Tuning"
             marks={tuningDone?.grade.marks ?? null}
             points={tuningDone?.grade.points ?? 0}
-            started={playing(tuning)}
+            status={tuning.status}
           />
         </span>
       );
@@ -133,6 +141,9 @@ export const Splash = () => {
         status = 'This one’s over, but you can still play it for practice.';
         action = 'Have a go';
       }
+    } else if (memory.status === 'deleted' && tuning.status === 'deleted') {
+      status = 'You’ve deleted your data. There’s a new Pitched tomorrow!';
+      action = 'Open';
     } else if (data.stats.streak > 0) {
       status = `You’re on a ${data.stats.streak}-day streak. Play today’s to keep it going!`;
     }

@@ -39,6 +39,7 @@ import {
   type TuningString,
 } from '../../shared/tuning';
 import {
+  DeletedNote,
   PracticeHeader,
   PuzzleHeader,
   Slots,
@@ -253,6 +254,18 @@ export const Tuning = (props: TuningProps) => {
         >
           Practise it
         </button>
+      </>
+    );
+  } else if (tuning.status === 'deleted') {
+    body = (
+      <>
+        <Stage>
+          <ClosedCase tag={number === null ? '?' : `#${number}`} />
+        </Stage>
+        <div className="text-center">
+          <DeletedNote game="Tuning" />
+        </div>
+        {props.endCard(false)}
       </>
     );
   } else {

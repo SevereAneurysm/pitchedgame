@@ -24,6 +24,7 @@ import { formatClock } from '../../shared/pitch';
 import { syncPresses, type PendingPress } from '../../shared/press';
 import { Aids } from '../components/Aids';
 import {
+  DeletedNote,
   PuzzleHeader,
   SettingsLine,
   Slots,
@@ -248,7 +249,8 @@ export const Memory = (props: MemoryProps) => {
     memory.status === 'playing' ||
     memory.status === 'new' ||
     memory.status === 'done' ||
-    memory.status === 'missed';
+    memory.status === 'missed' ||
+    memory.status === 'deleted';
   const guide =
     melody &&
     (memory.status === 'listening' || memory.status === 'playing') &&
@@ -430,6 +432,13 @@ export const Memory = (props: MemoryProps) => {
           </p>
         </div>
       </div>
+    );
+  } else if (memory.status === 'deleted') {
+    body = (
+      <Centered>
+        <DeletedNote game="Memory" />
+        {props.endCard(false)}
+      </Centered>
     );
   } else {
     body = (
