@@ -191,13 +191,14 @@ const readGame = async <R, A>(
   userId: string | undefined,
   isResultOf: (value: unknown) => value is R,
   isAttemptOf: (value: unknown) => value is A
-): Promise<{ salt: string; result?: R; attempt?: A }> => {
-  const [salt, [result, attempt] = []] = await Promise.all([
+): Promise<{ salt: string; result?: R; attempt?: A; closed: boolean }> => {
+  const [salt, [result, attempt, closed] = []] = await Promise.all([
     getSalt(kv),
     userId
       ? kv.mGet([
           keys.result(puzzle, mode, userId),
           keys.attempt(puzzle, mode, userId),
+          keys.closed(puzzle, mode, userId),
         ])
       : undefined,
   ]);
@@ -205,6 +206,7 @@ const readGame = async <R, A>(
     salt,
     result: parseJson(result, isResultOf),
     attempt: parseJson(attempt, isAttemptOf),
+    closed: Boolean(closed),
   };
 };
 
@@ -251,12 +253,12 @@ export const memoryState = async (
     };
   }
   if (puzzle < today) return { status: 'missed', melody };
-  return { status: 'new' };
+  return { status: saved.closed ? 'deleted' : 'new' };
 };
 
 /**
  * Starts Memory: locks the player's settings for this puzzle and hands over the melody.
- * If the puzzle is already started or finished, nothing changes.
+ * If the puzzle is already started or finished (even if that was deleted), nothing changes.
  */
 export const startMemory = async (
   kv: Kv,
@@ -483,12 +485,12 @@ export const tuningState = async (
     };
   }
   if (puzzle < today) return { status: 'missed', puzzle: day };
-  return { status: 'new' };
+  return { status: saved.closed ? 'deleted' : 'new' };
 };
 
 /**
  * Starts Tuning: locks hard mode, opens the case and starts the clock.
- * If it's already started or finished, nothing changes.
+ * If it's already started or finished (even if that was deleted), nothing changes.
  */
 export const startTuning = async (
   kv: Kv,

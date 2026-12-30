@@ -1,4 +1,5 @@
-// Reporting a problem, the privacy policy, the terms, and the licences of what Pitched is built with.
+// Reporting a problem, the privacy policy, the terms, deleting your data, and the licences of what
+// Pitched is built with.
 
 import { useEffect, useState } from 'react';
 import { navigateTo } from '@devvit/web/client';
@@ -8,12 +9,13 @@ import { boldParts, parseMarkdown, type Block } from '../../shared/markdown';
 import { REPORT_URL } from '../../shared/support';
 import { Sheet } from './bits';
 
-export type AboutPage = 'privacy' | 'terms' | 'licences';
+export type AboutPage = 'privacy' | 'terms' | 'licences' | 'delete';
 
 const PAGES: { key: AboutPage; label: string }[] = [
   { key: 'privacy', label: 'Privacy policy' },
   { key: 'terms', label: 'Terms' },
   { key: 'licences', label: 'Licences' },
+  { key: 'delete', label: 'Delete my data' },
 ];
 
 /** Opens a message to the moderators of the support subreddit. */
@@ -49,9 +51,11 @@ export const AboutLinks = ({
 
 export const AboutSheet = ({
   page,
+  onOpen,
   onClose,
 }: {
-  page: AboutPage;
+  page: Exclude<AboutPage, 'delete'>;
+  onOpen: (page: AboutPage) => void;
   onClose: () => void;
 }) => {
   if (page === 'licences') return <Licences onClose={onClose} />;
@@ -65,8 +69,17 @@ export const AboutSheet = ({
         {blocks.map((block, i) => (
           <BlockView key={i} block={block} />
         ))}
-        <div className="muted text-sm">
+        <div className="muted text-sm flex flex-wrap gap-x-4">
           <ReportButton />
+          {page === 'privacy' && (
+            <button
+              type="button"
+              className="underline py-2"
+              onClick={() => onOpen('delete')}
+            >
+              Delete my data
+            </button>
+          )}
         </div>
       </div>
     </Sheet>

@@ -55,7 +55,9 @@ export type MemoryState =
       standing: Standing | null;
     }
   /** An earlier puzzle that this player didn't play. */
-  | { status: 'missed'; melody: Melody };
+  | { status: 'missed'; melody: Melody }
+  /** Today's puzzle, but they'd started it when they deleted their data, so it stays shut. */
+  | { status: 'deleted' };
 
 export type TuningResult = {
   puzzle: number;
@@ -85,7 +87,9 @@ export type TuningState =
       standing: Standing | null;
     }
   /** An earlier puzzle that this player didn't play. */
-  | { status: 'missed'; puzzle: TuningPuzzle };
+  | { status: 'missed'; puzzle: TuningPuzzle }
+  /** Today's puzzle, but they'd started it when they deleted their data, so it stays shut. */
+  | { status: 'deleted' };
 
 export type InitResponse = {
   type: 'init';
@@ -143,6 +147,8 @@ export type TuningSettingsRequest = { settings: TuningSettings };
 export type TuningSettingsResponse = { settings: TuningSettings };
 
 export type JoinResponse = { joined: true };
+
+export type DeleteDataResponse = { deleted: true };
 
 export type LeaderboardEntry = {
   rank: number;
