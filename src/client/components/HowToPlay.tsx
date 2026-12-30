@@ -115,7 +115,7 @@ const MemoryNotes = () => (
     <p>
       Turn off the aids for up to <strong className="lamp">2x</strong> points.
     </p>
-    <p>One go a day. Finish either to keep your streak.</p>
+    <p>Keep your streak alive by finishing either challenge!</p>
     <p className="muted">Want more? Try Zen mode.</p>
   </div>
 );
@@ -128,7 +128,7 @@ const TuningNotes = () => {
         Be accurate, then quick! Hard mode is{' '}
         <strong className="lamp">2x</strong> points.
       </p>
-      <p>One go a day. Finish either to keep your streak.</p>
+      <p>Keep your streak alive by finishing either challenge!</p>
       <p className="muted">
         {hasKeys
           ? 'No mouse? Press Tab to pick a peg and the arrow keys to turn it.'
