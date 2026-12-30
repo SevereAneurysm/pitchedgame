@@ -27,6 +27,8 @@ You are writing a Devvit web application that will be executed on Reddit.com.
   - Entrypoints:
     - `game.html`: The main React entry point (Expanded View).
     - `splash.html`: The initial React entry point (Inline View). This will be shown in the reddit.com feed. Please keep it fast and keep heavy dependencies inside of `game.html`
+  - `game.tsx` and `splash.tsx` only ask the server (`lib/init.ts`) and then import the screen, so the answer and the code load side by side. Don't import React or a screen in them directly. The `preload` plugin in `vite.config.ts` tells the browser about those imports up front.
+  - The loading screen is written twice: in `App.tsx`, and in `game.html` so it shows before any code has loaded. Keep them the same.
 - `/src/shared`: **Shared Code**. Code to share between the client and server: Memory and Zen's rules (`game.ts`), melodies (`melody.ts`), Tuning's rules (`tuning.ts`) and pitch maths (`pitch.ts`), puzzle dates (`daily.ts`), streaks (`streak.ts`), leaderboard order (`ranking.ts`), what a finished game suggests next (`nextStep.ts`), when to send reminders (`reminders.ts`), the timing of the animations in the help and the feed (`demo.ts`). Keep it pure (no Devvit or browser imports).
 
 ## The two daily games

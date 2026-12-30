@@ -141,23 +141,29 @@ type Now = {
   kv: Kv;
 };
 
-/** Works out which puzzle and which data a request is about. */
-const getNow = async (): Promise<Now> => {
+/** Works out which puzzle and which data a request is about. The store may not have `secret` yet. */
+const findNow = async (): Promise<Now & { secret: string | undefined }> => {
   const today = puzzleNumber();
   const [puzzle, launch, secret] = await Promise.all([
     puzzleForPost(redis, context.postId, context.postData, today),
     getLaunch(),
     getPuzzleSecret(),
   ]);
-  const puzzleKv = storeFor(stores, puzzle, launch);
-  await adoptPuzzleSecret(puzzleKv, secret);
   return {
     puzzle,
     number: displayNumber(puzzle, launch),
-    puzzleKv,
+    puzzleKv: storeFor(stores, puzzle, launch),
     today,
     kv: storeFor(stores, today, launch),
+    secret,
   };
+};
+
+/** `findNow`, once the store makes its puzzles from the app's secret. */
+const getNow = async (): Promise<Now> => {
+  const { secret, ...now } = await findNow();
+  await adoptPuzzleSecret(now.puzzleKv, secret);
+  return now;
 };
 
 /** The IDs this visitor may have played under while logged out (see core/guests.ts). */
@@ -200,24 +206,42 @@ const reminderState = async (
 
 // ---------- Init ----------
 
+/**
+ * If they've just logged in, brings along what they did on this puzzle before that. Never throws:
+ * the game should still open, and it's tried again on their next visit.
+ */
+const bringGuestGames = async (
+  c: Context,
+  { puzzle, puzzleKv, today }: Now
+): Promise<number> => {
+  const userId = context.userId;
+  if (!userId) return 0;
+  try {
+    return await adoptGuestGames(
+      puzzleKv,
+      { userId, puzzle, today },
+      guestsOf(c)
+    );
+  } catch (error) {
+    console.error('Keeping logged-out games failed', error);
+    return 0;
+  }
+};
+
+/** Everything the page needs to open. Players wait on this, so it asks Redis in few steps. */
 api.get('/init', async (c) => {
   const userId = context.userId;
   const player = playerOf(c)?.userId;
-  const { puzzle, number, puzzleKv, today, kv } = await getNow();
-  let kept = 0;
-  if (userId) {
-    try {
-      // They may have just logged in: bring along what they did on this puzzle before that.
-      kept = await adoptGuestGames(
-        puzzleKv,
-        { userId, puzzle, today },
-        guestsOf(c)
-      );
-    } catch (error) {
-      // It's tried again on their next visit. The game should still open.
-      console.error('Keeping logged-out games failed', error);
-    }
+  const { secret, ...now } = await findNow();
+  const { puzzle, number, puzzleKv, today, kv } = now;
+  // These don't depend on each other. Both finish before anything below, or before giving up.
+  const bringing = bringGuestGames(c, now);
+  try {
+    await adoptPuzzleSecret(puzzleKv, secret);
+  } finally {
+    await bringing;
   }
+  const kept = await bringing;
   const [
     settings,
     tuningSettings,

@@ -266,12 +266,10 @@ export const recordZen = async (
 
 // ---------- JSON helpers ----------
 
-export const readJson = async <T>(
-  kv: Kv,
-  key: string,
+export const parseJson = <T>(
+  raw: string | null | undefined,
   check: (value: unknown) => value is T
-): Promise<T | undefined> => {
-  const raw = await kv.get(key);
+): T | undefined => {
   if (!raw) return undefined;
   try {
     const value: unknown = JSON.parse(raw);
@@ -280,6 +278,12 @@ export const readJson = async <T>(
     return undefined;
   }
 };
+
+export const readJson = async <T>(
+  kv: Kv,
+  key: string,
+  check: (value: unknown) => value is T
+): Promise<T | undefined> => parseJson(await kv.get(key), check);
 
 export const writeJson = async (
   kv: Kv,
