@@ -54,7 +54,8 @@ const parse = (raw: string | null | undefined): unknown => {
 /**
  * Moves what a guest did on this puzzle to the account they've logged in with, finished or not, so
  * logging in never costs them a game, and never gives them a second go at one they've heard.
- * If the account has already started that game itself, its own one stays and the guest's is dropped.
+ * If the account has already started that game itself, its own one stays and the guest's is dropped,
+ * even if the account has since deleted it (see deleteData.ts).
  * Safe to call on every visit: it's one read when there's nothing to move.
  */
 export const adoptGuestGames = async (
@@ -92,9 +93,10 @@ const adoptGame = async (
 ): Promise<boolean> => {
   const resultKey = keys.result(puzzle, mode, userId);
   const attemptKey = keys.attempt(puzzle, mode, userId);
-  const [ownResult, ownAttempt, ...theirs] = await kv.mGet([
+  const [ownResult, ownAttempt, closed, ...theirs] = await kv.mGet([
     resultKey,
     attemptKey,
+    keys.closed(puzzle, mode, userId),
     ...from,
   ]);
   const values = theirs.map(parse);
@@ -114,11 +116,11 @@ const adoptGame = async (
   const attempt = values.find(mode === 'memory' ? isAttempt : isTuningAttempt);
   if (ownResult) {
     if (theirs.includes(ownResult)) await count(parse(ownResult));
-  } else if (!ownAttempt && result) {
+  } else if (!closed && !ownAttempt && result) {
     await writeJson(kv, resultKey, result, PUZZLE_DATA_TTL);
     await count(result);
     moved = true;
-  } else if (!ownAttempt && attempt) {
+  } else if (!closed && !ownAttempt && attempt) {
     await writeJson(kv, attemptKey, attempt, ATTEMPT_TTL);
     moved = true;
   }

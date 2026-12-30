@@ -149,6 +149,16 @@ button:disabled {
   background: var(--ink-3);
 }
 
+/* Deletes something for good. */
+.btn-danger {
+  background: var(--red);
+  color: #2b0503;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #ff938d;
+}
+
 .btn:disabled {
   opacity: 0.45;
 }

@@ -9,6 +9,7 @@ import type {
 import type { Settings } from '../shared/game';
 import { DEFAULT_TUNING_SETTINGS, type TuningSettings } from '../shared/tuning';
 import { AboutSheet, ReportButton, type AboutPage } from './components/About';
+import { DeleteData } from './components/DeleteData';
 import { HowToPlay, type HelpAction } from './components/HowToPlay';
 import { SettingsPanel } from './components/SettingsPanel';
 import { EndCard } from './components/EndCard';
@@ -65,7 +66,8 @@ const keepPlaying = <T extends MemoryState | TuningState>(
 /** Open on whichever daily game is still to play. */
 const firstTab = (memory: MemoryState, tuning: TuningState): Mode =>
   tuning.status === 'playing' ||
-  (memory.status === 'done' && tuning.status === 'new')
+  ((memory.status === 'done' || memory.status === 'deleted') &&
+    tuning.status === 'new')
     ? 'tuning'
     : 'memory';
 
@@ -278,6 +280,18 @@ export const App = () => {
     setPanel(null);
   };
 
+  /** Their data is gone, so everything on screen is out of date. Starts again, like a new visit. */
+  const onDeleted = () => {
+    toast('Your data has been deleted');
+    setPanel(null);
+    setInit(null);
+    setJoined(false);
+    memoryBusy.current = false;
+    askInit()
+      .then(open)
+      .catch((e: unknown) => setLoadError(errorText(e)));
+  };
+
   const openOther = (label: string | null, to: Tab) =>
     label === null ? null : { label, onOpen: () => setTab(to) };
 
@@ -475,7 +489,19 @@ export const App = () => {
         />
       )}
       {(panel === 'privacy' || panel === 'terms' || panel === 'licences') && (
-        <AboutSheet page={panel} onClose={() => setPanel('help')} />
+        <AboutSheet
+          page={panel}
+          onOpen={setPanel}
+          onClose={() => setPanel('help')}
+        />
+      )}
+      {panel === 'delete' && (
+        <DeleteData
+          loggedIn={init.loggedIn}
+          subreddit={init.subreddit}
+          onDeleted={onDeleted}
+          onClose={() => setPanel('help')}
+        />
       )}
     </div>
   );

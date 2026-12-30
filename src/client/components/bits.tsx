@@ -41,6 +41,17 @@ export const StandingLine = ({ standing }: { standing: Standing | null }) => {
   );
 };
 
+/** In place of a game that was started before the player deleted their data. */
+export const DeletedNote = ({ game }: { game: string }) => (
+  <>
+    <p className="display text-2xl mb-1">This one’s closed</p>
+    <p className="muted mb-4 text-balance">
+      You’d already started today’s {game} when you deleted your data, so you
+      can’t play it again. There’s a new one tomorrow!
+    </p>
+  </>
+);
+
 /** The top of a practice screen, with the way out. */
 export const PracticeHeader = ({ onClose }: { onClose: () => void }) => (
   <header className="w-full flex items-center justify-between gap-3 mb-4">

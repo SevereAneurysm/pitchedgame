@@ -75,7 +75,7 @@ In Memory, `A S D F G H J K L ;` are the white keys and `W E T Y U O P` are the 
 
 Something not working? Tap **?** in the game, then **Report a problem**, or message the moderators of r/PitchedGame.
 
-Pitched only stores what the game needs, and deletes it when your Reddit account is deleted. The details are in the [privacy policy](https://github.com/SevereAneurysm/pitchedgame/blob/main/PRIVACY.md) and [terms](https://github.com/SevereAneurysm/pitchedgame/blob/main/TERMS.md). Both are in the game under **?** too.
+To delete your data, tap **?**, then **Delete my data**. Deleting your Reddit account does it too. The details are in the [privacy policy](https://github.com/SevereAneurysm/pitchedgame/blob/main/PRIVACY.md) and [terms](https://github.com/SevereAneurysm/pitchedgame/blob/main/TERMS.md). Both are in the game under **?** too.
 
 ## Development
 

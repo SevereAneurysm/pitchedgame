@@ -5,6 +5,7 @@ import { isT2 } from '@devvit/web/shared';
 import type {
   Board,
   CommentResponse,
+  DeleteDataResponse,
   MemoryStateResponse,
   Mode,
   ErrorResponse,
@@ -44,6 +45,7 @@ import {
   setOptedIn,
   stores,
 } from '../core/devvit.ts';
+import { deletePlayer } from '../core/deleteData.ts';
 import type { Kv } from '../core/kv.ts';
 import { adoptGuestGames, guestIds } from '../core/guests.ts';
 import { storeFor } from '../core/launch.ts';
@@ -475,6 +477,45 @@ api.post('/join', async (c) => {
   const { kv } = await getNow();
   await saveJoined(kv, userId, context.subredditId);
   return c.json<JoinResponse>({ joined: true });
+});
+
+// ---------- Deleting your data ----------
+
+/**
+ * Deletes everything Pitched holds about this player in this subreddit, from before launch too.
+ * Only called from the "Delete my data" page. Safe to send again, so it is if anything fails.
+ */
+api.post('/delete-my-data', async (c) => {
+  const userId = context.userId;
+  if (!userId) return needLogin(c, 'delete your data');
+  const player = { userId, today: puzzleNumber(), guests: guestsOf(c) };
+  const both = [stores.live, stores.preview];
+
+  // Reddit keeps its own record that they want reminders. If that fails, theirs here still goes.
+  const reminded = await Promise.all(both.map((kv) => hasReminder(kv, userId)));
+  if (reminded.includes(true)) {
+    try {
+      await setOptedIn(false);
+    } catch (error) {
+      console.error('Turning reminders off failed', error);
+    }
+  }
+
+  // Both get to finish, even if one fails: stopping halfway would leave its locks shut.
+  const results = await Promise.allSettled(
+    both.map((kv) => deletePlayer(kv, player))
+  );
+  for (const result of results)
+    if (result.status === 'rejected') throw result.reason;
+  if (results.some((r) => r.status === 'fulfilled' && !r.value))
+    return c.json<ErrorResponse>(
+      {
+        status: 'error',
+        message: 'Still saving your last move. Try again in a moment.',
+      },
+      409
+    );
+  return c.json<DeleteDataResponse>({ deleted: true });
 });
 
 // ---------- Leaderboards ----------

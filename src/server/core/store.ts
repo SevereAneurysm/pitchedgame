@@ -14,7 +14,9 @@
 // - leaderboards of user IDs (usernames are looked up live from Reddit and cached for a day)
 // - a Zen run in progress (deleted after a day)
 // - what logged-out players do, under an ID that isn't their name (2 days at most; see guests.ts)
-// When Reddit says a user no longer exists, all of their data is removed (see forgetUser).
+// When Reddit says a user no longer exists, all of their data is removed (see forgetUser). Players can
+// also delete it themselves (see deleteData.ts). Anything new that's stored about a player has to be
+// added to forgetUser.
 
 import { randomUUID } from 'node:crypto';
 import type { Kv } from './kv.ts';
@@ -47,6 +49,9 @@ export const keys = {
     `day:${puzzle}:${mode}:attempt:${userId}`,
   result: (puzzle: number, mode: Mode, userId: string) =>
     `day:${puzzle}:${mode}:result:${userId}`,
+  /** The player had started this game when they deleted their data, so they can't start it again. */
+  closed: (puzzle: number, mode: Mode, userId: string) =>
+    `day:${puzzle}:${mode}:closed:${userId}`,
   dayScores: (puzzle: number, mode: Mode) => `day:${puzzle}:${mode}:scores`,
   dayPost: (puzzle: number) => `day:${puzzle}:post`,
   dayPostLock: (puzzle: number) => `day:${puzzle}:post-lock`,
@@ -68,7 +73,7 @@ export const keys = {
 
 export const MODES: readonly Mode[] = ['memory', 'tuning'];
 
-const expiresIn = (seconds: number): Date =>
+export const expiresIn = (seconds: number): Date =>
   new Date(Date.now() + seconds * 1000);
 
 /**
@@ -336,29 +341,47 @@ export const rewriteJson = async (
   });
 };
 
-// ---------- Deleted accounts ----------
+// ---------- Deleting a player ----------
 
-/** Removes every trace of a user who no longer exists on Reddit. */
+/** A game finished just after midnight is kept 30 days from then, so look one day further back. */
+const PUZZLE_DATA_DAYS = PUZZLE_DATA_TTL / DAY_SECONDS + 1;
+
+/**
+ * Removes every trace of a user. `keepClosed` leaves the notes that stop them from starting today's
+ * games again, for a player who deletes their data but not their account (see deleteData.ts).
+ * Few steps, because that player is waiting. Safe to call again if it fails halfway.
+ */
 export const forgetUser = async (
   kv: Kv,
   userId: string,
-  today: number
+  today: number,
+  { keepClosed = false } = {}
 ): Promise<void> => {
-  await kv.del(keys.user(userId), keys.zenRun(userId), keys.name(userId));
-  await kv.zRem(keys.lifetime(), [userId]);
-  await kv.zRem(keys.zenBoard(), [userId]);
+  // Per-puzzle data expires by itself anyway; remove it now.
+  const games = Array.from(
+    { length: PUZZLE_DATA_DAYS + 1 },
+    (_, daysAgo) => today - daysAgo
+  ).flatMap((puzzle) => MODES.map((mode) => ({ puzzle, mode })));
+  await kv.del(
+    keys.user(userId),
+    keys.zenRun(userId),
+    keys.name(userId),
+    ...games.flatMap(({ puzzle, mode }) => [
+      keys.attempt(puzzle, mode, userId),
+      keys.result(puzzle, mode, userId),
+      ...(keepClosed ? [] : [keys.closed(puzzle, mode, userId)]),
+    ])
+  );
+  await Promise.all(
+    [
+      keys.lifetime(),
+      keys.zenBoard(),
+      keys.reminders(),
+      ...games.map(({ puzzle, mode }) => keys.dayScores(puzzle, mode)),
+    ].map((board) => kv.zRem(board, [userId]))
+  );
+  // Last, so the account check still finds them if anything above failed.
   await kv.zRem(keys.users(), [userId]);
-  await kv.zRem(keys.reminders(), [userId]);
-  // Per-puzzle data expires after 30 days anyway; remove it now.
-  for (let puzzle = today - 30; puzzle <= today; puzzle++) {
-    for (const mode of MODES) {
-      await kv.del(
-        keys.attempt(puzzle, mode, userId),
-        keys.result(puzzle, mode, userId)
-      );
-      await kv.zRem(keys.dayScores(puzzle, mode), [userId]);
-    }
-  }
 };
 
 /** What Reddit says about an account: it exists, it's gone, or the lookup failed. */
@@ -384,6 +407,8 @@ export const sweepUsers = async (
     if (check === 'gone') {
       await forgetUser(kv, userId, today);
       wiped++;
+    } else if ((await kv.zScore(keys.users(), userId)) === undefined) {
+      // They deleted their data during the lookup. Don't put them back on the list.
     } else if (check === 'exists') {
       await noteUser(kv, userId);
     } else {
